@@ -65,7 +65,7 @@ describe("flag guards", () => {
     [["graph", ".", "--include-nav"], "--include-nav is only supported"],
     [["validate", ".", "--md"], "--md is only supported"],
     [["validate", ".", "--exclude", "x"], "--exclude is only supported"],
-    [["validate", ".", "--collapse", "x"], "--collapse is only supported"],
+    [["validate", ".", "--collapse", "x"], "--collapse is only supported by the graph, readme"],
     [["deps", "a.md", "--collapse", "x"], "--collapse needs --graph"],
     [["deps", "a.md", "--graph", "--collapse", "x".repeat(257)], "--collapse glob exceeds 256"],
     [["readme", "a.md", "--include-nav"], "--include-nav is only supported"],
@@ -202,6 +202,58 @@ describe("graph command", () => {
   });
 });
 
+describe("affected --depth", () => {
+  let chain: string;
+  beforeAll(async () => {
+    chain = await mkdtemp(path.join(tmpdir(), "okph-usage-depth-"));
+    await writeFile(path.join(chain, "a.md"), "# A\n");
+    await writeFile(path.join(chain, "b.md"), "# B\n\n[a](a.md)\n");
+    await writeFile(path.join(chain, "c.md"), "# C\n\n[b](b.md)\n");
+    await writeFile(path.join(chain, "d.md"), "# D\n\n[c](c.md)\n");
+  });
+  afterAll(async () => {
+    await rm(chain, { recursive: true, force: true });
+  });
+
+  it("limits the diagram, says what was left out, and never limits the list", async () => {
+    const g = await capture(["affected", "a.md", "--graph", "--depth", "1"], chain);
+    expect(g.code).toBe(0);
+    expect(g.stdout).toContain('["B"]');
+    expect(g.stdout).not.toContain('["C"]');
+    expect(g.stderr).toContain("2 more affected docs beyond depth 1");
+    const list = await capture(["affected", "a.md"], chain);
+    expect(list.stdout.trim().split("\n")).toEqual(["a.md", "b.md", "c.md", "d.md"]);
+  });
+
+  it("stays silent when nothing is beyond the depth, and uses the singular for one", async () => {
+    const all = await capture(["affected", "a.md", "--graph", "--depth", "3"], chain);
+    expect(all.stderr).not.toContain("beyond depth");
+    const one = await capture(["affected", "a.md", "--graph", "--depth", "2"], chain);
+    expect(one.stderr).toContain("1 more affected doc beyond depth 2");
+  });
+
+  it("works with --git, counting from every changed file", async () => {
+    const { code, stdout } = await capture(["affected", "--git", "base", "--graph", "--depth", "1"], repo);
+    expect(code).toBe(0);
+    expect(stdout).toContain('["A"]');
+  });
+
+  it("rejects bad uses with an actionable error", async () => {
+    const cases: [string[], string][] = [
+      [["affected", "a.md", "--depth", "1"], "--depth needs --graph"],
+      [["deps", "a.md", "--graph", "--depth", "1"], "--depth is only supported by the affected command"],
+      [["affected", "a.md", "--graph", "--depth", "0"], "--depth must be a whole number of 1 or more"],
+      [["affected", "a.md", "--graph", "--depth", "x"], "--depth must be a whole number of 1 or more"],
+      [["affected", "a.md", "--graph", "--depth", "1.5"], "--depth must be a whole number of 1 or more"],
+    ];
+    for (const [argv, message] of cases) {
+      const { code, stderr } = await capture(argv, chain);
+      expect(code).toBe(1);
+      expect(stderr).toContain(message);
+    }
+  });
+});
+
 describe("doc command --graph size limit", () => {
   let hub: string;
   let big: string;
@@ -262,6 +314,51 @@ describe("doc command --graph size limit", () => {
     const list = await capture(["affected", "hub.md"], hub);
     expect(list.code).toBe(0);
     expect(list.stdout.trim().split("\n")).toHaveLength(502);
+  });
+});
+
+describe("graph and readme --collapse", () => {
+  let tree: string;
+  beforeAll(async () => {
+    tree = await mkdtemp(path.join(tmpdir(), "okph-usage-collapse-"));
+    await mkdir(path.join(tree, "mod"));
+    await writeFile(path.join(tree, "top.md"), "# Top\n");
+    for (const n of ["x", "y"]) {
+      await writeFile(path.join(tree, "mod", `${n}.md`), "# M\n\n[t](../top.md)\n");
+    }
+    await writeFile(path.join(tree, "README.md"), "<!-- okph:start -->\n<!-- okph:end -->\n");
+  });
+  afterAll(async () => {
+    await rm(tree, { recursive: true, force: true });
+  });
+
+  it("collapses a directory in graph output", async () => {
+    const { code, stdout } = await capture(["graph", ".", "--collapse", "mod"], tree);
+    expect(code).toBe(0);
+    expect(stdout).toContain('(["mod/ (2 docs)"])');
+  });
+
+  it("collapses a directory in the readme block", async () => {
+    const { code, stdout } = await capture(["readme", "README.md", "--collapse", "mod"], tree);
+    expect(code).toBe(0);
+    expect(stdout).toContain('(["mod/ (2 docs)"])');
+  });
+
+  it("keeps the generation flags in the stale-readme hint so it can be copy-pasted", async () => {
+    const { code, stderr } = await capture(
+      ["readme", "README.md", "--collapse", "mod", "--base-url", "https://e.com/d d", "--allow-large", "--check"],
+      tree
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain(
+      "Run: okph readme README.md --base-url 'https://e.com/d d' --collapse mod --allow-large --write"
+    );
+  });
+
+  it("reports an unmatched glob as an error, not a silent no-op", async () => {
+    await expect(capture(["graph", ".", "--collapse", "zzz"], tree)).rejects.toThrow(
+      "collapse 'zzz' matched no directory"
+    );
   });
 });
 

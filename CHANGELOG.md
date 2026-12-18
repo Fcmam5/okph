@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-18
+
+### Security
+
+- Diagram labels (document titles, collapsed directory names) no longer pass control characters through to stdout. A bare `\r`, an ESC sequence or a C1 character in a title could forge or overwrite terminal and CI-log lines; they are now replaced with a space, and bidi overrides are shown as visible `\uXXXX` escapes.
+
+### Fixed
+
+- The `readme --check` stale hint now repeats `--root`, `--base-url`, `--collapse` and `--allow-large`, so the suggested `--write` command regenerates the block that was checked instead of a different one.
+- `getAffected` throws a `RangeError` for a negative or `NaN` `depth` instead of silently returning no documents.
+
+### Added
+
+- `affected --depth <n>` (with `--graph`) — draw only documents within `n` links of the changed or queried files (`1` = direct dependents). A stderr note says how many affected documents were left out. Lists and `--md` are never limited, so review coverage stays complete.
+- `--collapse <glob>` on `graph` and `readme` (library: `generateMermaid(root, { collapse })`) — fold a big directory into one node so a whole-bundle diagram fits the 500 node/edge limit. A glob that matches no directory is an error here, so a stale `readme --check` setup fails loudly. When rendering a single file, that file stays visible.
+
 ## [0.10.0] - 2026-12-18
 
 ### Added

@@ -133,6 +133,7 @@ function escapesRoot(relPath: string): boolean {
 export function escapeLabel(text: string): string {
   return text
     .replace(/\r?\n/g, " ")
+    .replace(UNSAFE_TERMINAL_CHARS_RE_G, " ")
     .replace(/#/g, "#35;")
     .replace(/&/g, "#38;")
     .replace(/\\/g, "#92;")
@@ -140,12 +141,15 @@ export function escapeLabel(text: string): string {
     .replace(/\[/g, "#91;")
     .replace(/\]/g, "#93;")
     .replace(/</g, "#60;")
-    .replace(/>/g, "#62;");
+    .replace(/>/g, "#62;")
+    .replace(BIDI_CONTROL_CHARS_RE, (c) => `#92;u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
 }
 
 /** Terminal control chars that must not reach stdout/stderr raw. */
 // oxlint-disable-next-line no-control-regex -- control chars are intentionally rejected
 const UNSAFE_TERMINAL_CHARS_RE = /[\x00-\x1f\x7f-\x9f]/;
+// oxlint-disable-next-line no-control-regex -- control chars are intentionally rejected
+const UNSAFE_TERMINAL_CHARS_RE_G = /[\x00-\x1f\x7f-\x9f]/g;
 
 /** Unicode characters that can alter the displayed direction of terminal text. */
 const BIDI_CONTROL_CHARS_RE = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;

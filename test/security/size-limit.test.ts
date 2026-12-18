@@ -45,6 +45,43 @@ describe("size limit", () => {
   });
 });
 
+describe("generateMermaid collapse", () => {
+  let nested: string;
+  beforeAll(() => {
+    nested = fs.mkdtempSync(path.join(os.tmpdir(), "okph-collapse-"));
+    fs.mkdirSync(path.join(nested, "mod"));
+    fs.writeFileSync(path.join(nested, "top.md"), "# Top\n\n[x](mod/p0.md)\n");
+    for (let i = 0; i < 501; i++) {
+      fs.writeFileSync(path.join(nested, "mod", `p${i}.md`), `# P${i}\n\n[top](../top.md)\n`);
+    }
+  });
+  afterAll(() => {
+    fs.rmSync(nested, { recursive: true, force: true });
+  });
+
+  it("folds a directory so an oversized graph fits the limit", async () => {
+    await expect(generateMermaid(nested)).rejects.toThrow(/exceeds the 500/);
+    const out = await generateMermaid(nested, { collapse: ["mod"] });
+    expect(out).toContain('(["mod/ (501 docs)"])');
+    expect(out).not.toContain("p0.md");
+  });
+
+  it("keeps the named file visible when rendering a single file's neighborhood", async () => {
+    const out = await generateMermaid(path.join(nested, "top.md"), { collapse: ["mod"] });
+    expect(out).toContain('["Top"]');
+    expect(out).toContain('(["mod/ (501 docs)"])');
+  });
+
+  it("fails on a glob that matches no directory or is unsafe to match", async () => {
+    await expect(generateMermaid(nested, { collapse: ["nope"], allowLarge: true })).rejects.toThrow(
+      /collapse 'nope' matched no directory/
+    );
+    await expect(generateMermaid(nested, { collapse: ["*a*a*a*a*b"] })).rejects.toThrow(
+      /Invalid collapse glob/
+    );
+  });
+});
+
 describe("mapLimit", () => {
   it("keeps at most `limit` calls in flight and preserves order", async () => {
     let inFlight = 0;

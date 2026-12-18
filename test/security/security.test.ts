@@ -65,6 +65,20 @@ describe("safeHref", () => {
   });
 });
 
+describe("escapeLabel terminal safety", () => {
+  it("replaces carriage returns and other control characters, which would forge terminal output", () => {
+    expect(escapeLabel("a\rFORGED")).toBe("a FORGED");
+    expect(escapeLabel("x\u001b[31my")).toBe("x #91;31my");
+    expect(escapeLabel("p\u0085q\u007fr")).toBe("p q r");
+    expect(escapeLabel("one\r\ntwo")).toBe("one two");
+  });
+
+  it("makes bidi overrides visible instead of reordering the label", () => {
+    expect(escapeLabel("a\u202Eb")).toBe("a#92;u202Eb");
+    expect(escapeLabel("a\u2066b")).toBe("a#92;u2066b");
+  });
+});
+
 describe("escapeLabel", () => {
   it("escapes quotes and collapses newlines", () => {
     expect(escapeLabel('a "b"\nc')).toBe('a #quot;b#quot; c');
@@ -182,5 +196,15 @@ describe("loadGraph exclude snapshot", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("getAffected depth", () => {
+  it("rejects a negative or NaN depth instead of silently returning nothing", async () => {
+    const { buildGraph, getAffected } = await import("../../src/graph.js");
+    const g = buildGraph([{ path: "a.md", title: "A", links: [] }]);
+    expect(() => getAffected(g, ["a.md"], { depth: -1 })).toThrow(RangeError);
+    expect(() => getAffected(g, ["a.md"], { depth: NaN })).toThrow(RangeError);
+    expect(getAffected(g, ["a.md"], { depth: 0 })).toEqual(["a.md"]);
   });
 });

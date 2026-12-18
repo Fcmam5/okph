@@ -533,7 +533,7 @@ describe("readme", () => {
     const spaced = path.join(dir, "my notes.md");
     await writeFile(spaced, MARKED);
     const { stderr } = await capture(["readme", "my notes.md", "--root", "docs", "--check"], dir);
-    expect(stderr).toContain("okph readme 'my notes.md' --write");
+    expect(stderr).toContain("okph readme 'my notes.md' --root docs --write");
     await rm(spaced);
   });
 

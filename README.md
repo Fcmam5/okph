@@ -26,6 +26,7 @@ npx @fcmam5/okph validate ./docs --git origin/main
 okph graph ./docs
 okph graph ./docs --base-url https://example.com/docs
 okph graph ./docs --allow-large
+okph graph ./docs --collapse 'systems/mobile/modules'  # fold a big directory into one node
 okph deps docs/ledger.md        # files ledger.md links to
 okph dependents docs/ledger.md  # files linking to ledger.md
 okph deps docs/ledger.md --graph  # same, as a Mermaid subgraph
@@ -34,6 +35,7 @@ okph affected docs/ledger.md --graph
 okph affected --git HEAD~1         # changed markdown since HEAD~1 + their dependents
 okph affected --git main --graph
 okph affected --git main --graph --collapse 'systems/mobile/modules'  # fold a big directory into one node
+okph affected --git main --graph --depth 2  # only documents within 2 links of a change
 okph affected --git main --root docs  # only look at docs/, ignore the rest of the repo
 okph affected --git main --root docs --md  # same, as a markdown link list
 okph affected --git main --root docs --exclude '**/{index,log}.md'  # skip files entirely
@@ -43,6 +45,7 @@ okph validate ./docs --git main       # all errors, but warnings only for docs c
 okph validate ./docs --strict --ignore prefer-absolute-links  # keep relative links, skip that warning
 okph readme README.md --root docs          # print README.md with the doc graph injected
 okph readme README.md --root docs --write  # update README.md in place
+okph readme README.md --root docs --collapse 'systems/mobile/modules' --write  # same, big directory folded
 okph readme README.md --root docs --check  # CI: exit 1 if the graph block is stale
 ```
 
@@ -55,7 +58,7 @@ okph readme README.md --root docs --check  # CI: exit 1 if the graph block is st
 <!-- okph:end -->
 ```
 
-Whatever sits between them is replaced with a fenced `mermaid` block. By default the updated file is printed to stdout and nothing on disk changes; `--write` rewrites the file (atomically, keeping its permissions), and `--check` exits `1` when the block is stale without writing — handy as a CI gate. The scan covers the README's own directory unless you pass `--root <dir>`; `--base-url` and `--allow-large` behave as for `graph`. Missing, duplicated, or out-of-order markers are an error and nothing is changed. Markers shown inside fenced code blocks are ignored, and symlinked READMEs are refused.
+Whatever sits between them is replaced with a fenced `mermaid` block. By default the updated file is printed to stdout and nothing on disk changes; `--write` rewrites the file (atomically, keeping its permissions), and `--check` exits `1` when the block is stale without writing — handy as a CI gate. The scan covers the README's own directory unless you pass `--root <dir>`; `--base-url`, `--allow-large` and `--collapse` behave as for `graph`. Missing, duplicated, or out-of-order markers are an error and nothing is changed. Markers shown inside fenced code blocks are ignored, and symlinked READMEs are refused.
 
 `validate --git <base>` is an opt-in speed-up for PR checks. It still scans the whole bundle and reports **every error**; only *warnings* are limited to markdown files changed or deleted since `<base>` and their dependents (links from `index.md`/`log.md` count here, so a broken listing entry is still reported). `orphan`, `recommended-index` and `okf-version-*` warnings are always kept, because a changed link can orphan a document that never changed. A summary line on stderr says how many docs were in scope. Git failures (unknown `<base>`, not a repository) exit non-zero rather than passing. It is not a substitute for a full `validate` run on your main branch.
 
@@ -79,7 +82,8 @@ Files outside `<dir>` are not scanned and never appear in the output. You still 
 
 `--graph` fails over 500 nodes or edges (GitHub won't render more). Lists and `--md` have no limit. To shrink the diagram:
 
-- `--collapse <dir-glob>` draws each matching directory as one dashed node (`dir/ (N docs)`) instead of every file in it. Changed or queried files stay visible (even inside a collapsed directory). Display only: nothing is hidden from the list output. Globs are relative to `--root`; `m/` and `m/**` both mean the directory `m`, and a glob that matches nothing prints a note on stderr. Globs can't use brace ranges, extglobs or more than two single-star (`*`) wildcards (`**` path segments are free).
+- `--collapse <dir-glob>` (also on `graph` and `readme`, where a glob matching nothing is an error) draws each matching directory as one dashed node (`dir/ (N docs)`) instead of every file in it. Changed or queried files stay visible (even inside a collapsed directory). Display only: nothing is hidden from the list output. Globs are relative to `--root`; `m/` and `m/**` both mean the directory `m`, and a glob that matches nothing prints a note on stderr. Globs can't use brace ranges, extglobs or more than two single-star (`*`) wildcards (`**` path segments are free).
+- `--depth <n>` (`affected --graph` only) keeps documents within `n` links of the changed or queried files and prints how many were left out on stderr. Lists are never limited.
 - `--exclude <glob>` drops files from the graph entirely, so `affected` stops traversing through them: dependents reachable only via an excluded file disappear from the result. Use it for noise like `index.md`, not for real content.
 
 ```bash

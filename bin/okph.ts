@@ -110,9 +110,18 @@ function emitAffected(
   renderOpts: RenderOptions,
   display: (rel: string) => string,
   md: boolean,
-  collapse: string[]
+  collapse: string[],
+  omitted = 0,
+  depth = 0
 ): number {
-  if (useGraph) return emitGraph(inducedSubgraph(graph, affected), renderOpts, collapse);
+  if (useGraph) {
+    if (omitted > 0) {
+      process.stderr.write(
+        `Note: ${omitted} more affected ${omitted === 1 ? "doc" : "docs"} beyond depth ${depth} (drop --graph for the full list).\n`
+      );
+    }
+    return emitGraph(inducedSubgraph(graph, affected), renderOpts, collapse);
+  }
   process.stderr.write("Potentially affected documents:\n");
   const lines = md
     ? mdLines(graph, affected, display, renderOpts.baseUrl)
@@ -124,13 +133,13 @@ function emitAffected(
 const USAGE = `okph - generate a Mermaid graph of a markdown knowledge base
 
 Usage:
-  okph graph <path> [--base-url <url>] [--allow-large]
+  okph graph <path> [--base-url <url>] [--collapse <glob>...] [--allow-large]
   okph deps <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph dependents <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
-  okph affected <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
-  okph affected --git <base> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
+  okph affected <file> [--root <dir>] [--graph [--depth <n>] [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
+  okph affected --git <base> [--root <dir>] [--graph [--depth <n>] [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph validate [path] [--git <base>] [--strict] [--ignore <kind>...]
-  okph readme <file.md> [--root <dir>] [--base-url <url>] [--allow-large] [--write | --check]
+  okph readme <file.md> [--root <dir>] [--base-url <url>] [--collapse <glob>...] [--allow-large] [--write | --check]
 
 Options:
   --base-url <url>  Emit absolute links joined onto <url> (graph clicks and
@@ -145,12 +154,17 @@ Options:
   --exclude <glob>  Drop matching files from the graph (repeatable, matched
                     against root-relative, /-separated paths).
                     E.g. '**/{index,log}.md'.
-  --collapse <glob> With --graph: draw each matching directory as one dashed
-                    node (\`dir/ (N docs)\`) instead of every file in it, so a
-                    big folder fits the size limit. Repeatable; matched against
+  --collapse <glob> Draw each matching directory as one dashed node
+                    (\`dir/ (N docs)\`) instead of every file in it, so a big
+                    folder fits the size limit. Repeatable; matched against
                     root-relative directory paths, e.g. 'systems/mobile/modules'.
-                    The queried or changed files stay visible; lists and --md
-                    are unaffected.
+                    deps/dependents/affected: needs --graph; the queried or
+                    changed files stay visible; lists and --md are unaffected.
+                    graph/readme: a glob matching no directory is an error.
+  --depth <n>       affected --graph: draw only documents within <n> links of
+                    the changed or queried files (1 = direct dependents). A
+                    stderr note says how many were left out; lists and --md
+                    always name every affected file.
   --include-nav     Count index.md/log.md links as dependencies in dependents
                     and affected. Off by default (OKF §3.1); deps always
                     lists every link.
@@ -192,6 +206,7 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
       md: { type: "boolean" },
       exclude: { type: "string", multiple: true },
       collapse: { type: "string", multiple: true },
+      depth: { type: "string" },
       ignore: { type: "string", multiple: true },
       root: { type: "string" },
       strict: { type: "boolean" },
@@ -234,15 +249,33 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     return 1;
   }
   const exclude = values.exclude ?? [];
-  if (values.collapse !== undefined && !isDocCommand) {
+  const collapsesWholeBundle = command === "graph" || command === "readme";
+  if (values.collapse !== undefined && !isDocCommand && !collapsesWholeBundle) {
     process.stderr.write(
-      `Error: --collapse is only supported by the deps, dependents, and affected commands.\n\n${USAGE}`
+      `Error: --collapse is only supported by the graph, readme, deps, dependents, and affected commands.\n\n${USAGE}`
     );
     return 1;
   }
-  if (values.collapse !== undefined && !values.graph) {
+  if (values.collapse !== undefined && isDocCommand && !values.graph) {
     process.stderr.write(
       `Error: --collapse needs --graph; lists and --md always name every file.\n\n${USAGE}`
+    );
+    return 1;
+  }
+  if (values.depth !== undefined && command !== "affected") {
+    process.stderr.write(
+      `Error: --depth is only supported by the affected command.\n\n${USAGE}`
+    );
+    return 1;
+  }
+  const depth = values.depth === undefined ? undefined : Number(values.depth);
+  if (depth !== undefined && !(/^\d+$/.test(values.depth!) && Number.isSafeInteger(depth) && depth >= 1)) {
+    process.stderr.write(`Error: --depth must be a whole number of 1 or more.\n\n${USAGE}`);
+    return 1;
+  }
+  if (depth !== undefined && !values.graph) {
+    process.stderr.write(
+      `Error: --depth needs --graph; lists and --md always name every affected file.\n\n${USAGE}`
     );
     return 1;
   }
@@ -319,6 +352,12 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
       ...(values["allow-large"] && { allowLarge: true }),
     };
     const walkOpts = { includeNav: values["include-nav"] === true };
+    const walk = (graph: Graph, seeds: string[]) => {
+      const all = getAffected(graph, seeds, walkOpts);
+      if (depth === undefined) return { shown: all, omitted: 0 };
+      const shown = getAffected(graph, seeds, { ...walkOpts, depth });
+      return { shown, omitted: all.length - shown.length };
+    };
     // Paths are root-relative inside the graph, but echoed back the way the
     // user types them: relative to the directory they are standing in.
     const display = (rel: string) => toPosix(path.relative(cwd, path.join(root, rel)));
@@ -338,14 +377,17 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
         );
         return 0;
       }
+      const { shown, omitted } = walk(graph, seeds);
       return emitAffected(
         graph,
-        getAffected(graph, seeds, walkOpts),
+        shown,
         values.graph === true,
         { ...renderOpts, highlight: modified, added, deleted },
         display,
         values.md === true,
-        collapse
+        collapse,
+        omitted,
+        depth
       );
     }
 
@@ -368,14 +410,17 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     }
 
     if (command === "affected") {
+      const { shown, omitted } = walk(graph, [rel]);
       return emitAffected(
         graph,
-        getAffected(graph, [rel], walkOpts),
+        shown,
         values.graph === true,
         { ...renderOpts, highlight: [rel] },
         display,
         values.md === true,
-        collapse
+        collapse,
+        omitted,
+        depth
       );
     }
 
@@ -443,7 +488,8 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     process.stderr.write(`Missing <path>.\n\n${USAGE}`);
     return 1;
   }
-  const options: { baseUrl?: string; allowLarge?: boolean } = {};
+  const options: { baseUrl?: string; allowLarge?: boolean; collapse?: string[] } = {};
+  if (collapse.length > 0) options.collapse = collapse;
   if (values["base-url"]) options.baseUrl = values["base-url"];
   if (values["allow-large"]) options.allowLarge = true;
 
@@ -504,9 +550,14 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
         process.stderr.write(`${shown} is up to date.\n`);
         return 0;
       }
-      process.stderr.write(
-        `${shown} is stale. Run: okph readme ${terminalSafe(shellArg(target))} --write\n`
-      );
+      const flags = [
+        ...(values.root === undefined ? [] : ["--root", values.root]),
+        ...(options.baseUrl === undefined ? [] : ["--base-url", options.baseUrl]),
+        ...collapse.flatMap((g) => ["--collapse", g]),
+        ...(options.allowLarge ? ["--allow-large"] : []),
+      ];
+      const command = ["okph", "readme", target, ...flags, "--write"].map(shellArg).join(" ");
+      process.stderr.write(`${shown} is stale. Run: ${terminalSafe(command)}\n`);
       return 1;
     }
     if (!values.write) {
