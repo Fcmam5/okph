@@ -4,7 +4,7 @@ import { discover, toPosix } from "./discover.js";
 import { MAX_CONCURRENT_READS, MAX_DOC_BYTES, mapLimit } from "./limits.js";
 import { parseDoc } from "./parse.js";
 import { buildGraph, neighborhood, type Graph, type GraphInput } from "./graph.js";
-import { renderMermaid, type RenderOptions } from "./mermaid.js";
+import { MAX_GRAPH_SIZE, exceedsGraphSize, renderMermaid, type RenderOptions } from "./mermaid.js";
 import { own, terminalSafe } from "./security.js";
 
 export { discover, toPosix, resolveDocPath, isReservedFile } from "./discover.js";
@@ -116,9 +116,9 @@ export async function generateMermaid(
   } else {
     graph = await loadGraph(root);
   }
-  if (!own(options, "allowLarge") && (graph.nodes.length > 500 || graph.edges.length > 500)) {
+  if (!own(options, "allowLarge") && exceedsGraphSize(graph)) {
     throw new Error(
-      `Graph has ${graph.nodes.length} nodes and ${graph.edges.length} edges, which exceeds the 500 node/edge limit. Some renderers (e.g. GitHub) will not display it. Pass allowLarge: true to render anyway.`
+      `Graph has ${graph.nodes.length} nodes and ${graph.edges.length} edges, which exceeds the ${MAX_GRAPH_SIZE} node/edge limit. Some renderers (e.g. GitHub) will not display it. Pass allowLarge: true to render anyway.`
     );
   }
   return renderMermaid(graph, options);

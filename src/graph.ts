@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { isReservedFile } from "./discover.js";
 import type { ParsedLink } from "./parse.js";
 import { own } from "./security.js";
@@ -213,6 +214,64 @@ export function inducedSubgraph(graph: Graph, paths: readonly string[]): Graph {
     nodes: graph.nodes.filter((n) => keep.has(n.path)),
     edges: graph.edges.filter((e) => keep.has(e.from) && keep.has(e.to)),
   };
+}
+
+/**
+ * Display-only view: every node under a directory matching one of `dirs`
+ * (globs against root-relative, /-separated directory paths) is folded into
+ * a single cluster node with path `<dir>/` and label `<dir>/ (N docs)`.
+ * The shallowest matching ancestor wins. Edges are redirected to the
+ * cluster, deduplicated, and dropped when both ends land in the same
+ * cluster. Paths in `keep` are never folded, so seeds stay visible.
+ *
+ * Use it on a graph about to be rendered, never before a traversal: it
+ * changes which paths exist.
+ */
+export function collapseDirs(
+  graph: Graph,
+  dirs: readonly string[],
+  keep: readonly string[] = []
+): Graph {
+  const globs = dirs.map((d) => d.replace(/\/+$/, ""));
+  const kept = new Set(keep);
+  const clusterOf = new Map<string, string>();
+  for (const { path: p } of graph.nodes) {
+    if (kept.has(p)) continue;
+    const parts = p.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join("/");
+      if (globs.some((g) => path.matchesGlob(dir, g))) {
+        clusterOf.set(p, `${dir}/`);
+        break;
+      }
+    }
+  }
+  if (clusterOf.size === 0) return graph;
+
+  const counts = new Map<string, number>();
+  for (const c of clusterOf.values()) counts.set(c, (counts.get(c) ?? 0) + 1);
+  const clusters = [...counts].map(([dir, n]) => ({
+    id: nodeId(dir),
+    path: dir,
+    label: `${dir} (${n} ${n === 1 ? "doc" : "docs"})`,
+  }));
+  const nodes = [...graph.nodes.filter((n) => !clusterOf.has(n.path)), ...clusters].sort((a, b) =>
+    a.path.localeCompare(b.path)
+  );
+
+  const to = (p: string) => clusterOf.get(p) ?? p;
+  const seen = new Set<string>();
+  const edges: GraphEdge[] = [];
+  for (const e of graph.edges) {
+    const from = to(e.from);
+    const dest = to(e.to);
+    const key = `${from}\u0000${dest}`;
+    if (from === dest || seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ from, to: dest });
+  }
+  edges.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+  return { nodes, edges };
 }
 
 /** Deterministic, collision-resistant, Mermaid-safe node id from a path. */

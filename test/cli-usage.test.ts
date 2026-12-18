@@ -65,6 +65,9 @@ describe("flag guards", () => {
     [["graph", ".", "--include-nav"], "--include-nav is only supported"],
     [["validate", ".", "--md"], "--md is only supported"],
     [["validate", ".", "--exclude", "x"], "--exclude is only supported"],
+    [["validate", ".", "--collapse", "x"], "--collapse is only supported"],
+    [["deps", "a.md", "--collapse", "x"], "--collapse needs --graph"],
+    [["deps", "a.md", "--graph", "--collapse", "x".repeat(257)], "--collapse glob exceeds 256"],
     [["readme", "a.md", "--include-nav"], "--include-nav is only supported"],
     [["graph", ".", "--write"], "--write is only supported by the readme command"],
     [["validate", ".", "--check"], "--check is only supported by the readme command"],
@@ -179,6 +182,62 @@ describe("graph command", () => {
       dir
     );
     expect(based.stdout).toContain('"https://example.com/docs/a.md"');
+  });
+});
+
+describe("doc command --graph size limit", () => {
+  let hub: string;
+  beforeAll(async () => {
+    hub = path.join(dir, "hub");
+    await mkdir(hub);
+    await writeFile(path.join(hub, "hub.md"), "# Hub\n");
+    for (let i = 0; i < 501; i++) {
+      await writeFile(path.join(hub, `p${i}.md`), `# P${i}\n\n[hub](hub.md)\n`);
+    }
+  });
+
+  it("refuses an oversized --graph with an actionable error", async () => {
+    for (const command of ["affected", "dependents"]) {
+      const { code, stdout, stderr } = await capture([command, "hub.md", "--graph"], hub);
+      expect(code).toBe(1);
+      expect(stdout).toBe("");
+      expect(stderr).toContain("502 nodes and 501 edges");
+      expect(stderr).toContain("--allow-large");
+    }
+  });
+
+  it("--collapse folds a directory into one cluster, keeping the seed, and fits the limit", async () => {
+    await writeFile(path.join(dir, "gloss.md"), "# Gloss\n");
+    await mkdir(path.join(dir, "mod"), { recursive: true });
+    for (const n of ["x", "y"]) {
+      await writeFile(path.join(dir, "mod", `${n}.md`), "# M\n\n[g](../gloss.md)\n");
+    }
+    const { code, stdout } = await capture(
+      ["affected", "gloss.md", "--graph", "--collapse", "mod"],
+      dir
+    );
+    expect(code).toBe(0);
+    expect(stdout).toContain('(["mod/ (2 docs)"])');
+    expect(stdout).toContain('["Gloss"]');
+    expect(stdout).not.toContain("mod/x.md");
+
+    const fits = await capture(
+      ["affected", "hub/hub.md", "--graph", "--collapse", "hub"],
+      dir
+    );
+    expect(fits.code).toBe(0);
+    expect(fits.stdout).toContain('(["hub/ (501 docs)"])');
+    const nope = await capture(["affected", "hub/hub.md", "--graph", "--collapse", "zzz"], dir);
+    expect(nope.code).toBe(1);
+  });
+
+  it("renders anyway with --allow-large, and lists are never limited", async () => {
+    const forced = await capture(["affected", "hub.md", "--graph", "--allow-large"], hub);
+    expect(forced.code).toBe(0);
+    expect(forced.stdout.startsWith("graph TD")).toBe(true);
+    const list = await capture(["affected", "hub.md"], hub);
+    expect(list.code).toBe(0);
+    expect(list.stdout.trim().split("\n")).toHaveLength(502);
   });
 });
 

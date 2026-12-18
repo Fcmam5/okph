@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildGraph } from "../src/graph.js";
+import { buildGraph, collapseDirs } from "../src/graph.js";
 import { renderMermaid } from "../src/mermaid.js";
 
 const graph = buildGraph([
@@ -67,6 +67,31 @@ describe("renderMermaid", () => {
     const out = renderMermaid(graph, { highlight: ["a.md"], added: ["a.md"] });
     expect(out).toContain(`style ${idOf("a.md")} fill:#a5d6a7`);
     expect(out.match(/style /g)).toHaveLength(1);
+  });
+});
+
+describe("renderMermaid clusters", () => {
+  const g = collapseDirs(
+    buildGraph([
+      { path: "m/a.md", title: "A", links: [{ text: "B", href: "b.md", kind: "internal", target: "b.md" }] },
+      { path: "m/c.md", title: "C", links: [] },
+      { path: "b.md", title: "B", links: [] },
+    ]),
+    ["m"]
+  );
+  const id = g.nodes.find((n) => n.path === "m/")!.id;
+
+  it("draws a collapsed directory as a dashed stadium, linked to the directory", () => {
+    const out = renderMermaid(g);
+    expect(out).toContain(`${id}(["m/ (2 docs)"])`);
+    expect(out).toContain(`style ${id} stroke-dasharray:5 5`);
+    expect(out).toContain(`click ${id} "m/"`);
+  });
+
+  it("lets a highlight style replace the cluster style", () => {
+    const out = renderMermaid(g, { deleted: ["m/"] });
+    expect(out).toContain(`style ${id} fill:#ef9a9a`);
+    expect(out).not.toContain("stroke-dasharray");
   });
 });
 

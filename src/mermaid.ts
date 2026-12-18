@@ -8,6 +8,16 @@ const STYLES: Record<"highlight" | "added" | "deleted", string> = {
   deleted: "fill:#ef9a9a,stroke:#c62828,color:#000",
 };
 
+const CLUSTER_STYLE = "stroke-dasharray:5 5";
+
+/** Node/edge count above which renderers such as GitHub refuse a diagram. */
+export const MAX_GRAPH_SIZE = 500;
+
+/** True when `graph` has more nodes or edges than {@link MAX_GRAPH_SIZE}. */
+export function exceedsGraphSize(graph: Graph): boolean {
+  return graph.nodes.length > MAX_GRAPH_SIZE || graph.edges.length > MAX_GRAPH_SIZE;
+}
+
 /** Options controlling Mermaid rendering. */
 export interface RenderOptions {
   /**
@@ -49,8 +59,12 @@ export function renderMermaid(graph: Graph, options: RenderOptions = {}): string
   const idByPath = new Map(graph.nodes.map((n) => [n.path, n.id]));
   const lines: string[] = ["graph TD"];
 
+  // Collapsed directories (see collapseDirs) are the only paths ending in
+  // "/": drawn as dashed stadiums so they don't read as single documents.
+  const isCluster = (p: string) => p.endsWith("/");
   for (const node of graph.nodes) {
-    lines.push(`  ${node.id}["${escapeLabel(node.label)}"]`);
+    const label = escapeLabel(node.label);
+    lines.push(`  ${node.id}${isCluster(node.path) ? `(["${label}"])` : `["${label}"]`}`);
   }
 
   for (const edge of graph.edges) {
@@ -75,7 +89,7 @@ export function renderMermaid(graph: Graph, options: RenderOptions = {}): string
     for (const p of own(options, kind) ?? []) styles.set(p, STYLES[kind]);
   }
   for (const node of graph.nodes) {
-    const style = styles.get(node.path);
+    const style = styles.get(node.path) ?? (isCluster(node.path) ? CLUSTER_STYLE : undefined);
     if (style) lines.push(`  style ${node.id} ${style}`);
   }
 

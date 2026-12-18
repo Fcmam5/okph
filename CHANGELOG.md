@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-18
+
+### Added
+
+- `--collapse <glob>` on `deps`/`dependents`/`affected` (with `--graph`, repeatable) — draws each matching directory as one dashed node labelled `dir/ (N docs)`, so a large directory fits the 500 node/edge limit. Display only: lists and `--md` still name every file, and changed or queried files stay visible.
+
+### Changed
+
+- `deps`/`dependents`/`affected` with `--graph` now enforce the 500 node/edge limit like `graph` does: oversized output exits `1` with a message instead of printing a diagram GitHub can't render. Pass `--allow-large` to render anyway, or use `--collapse`. Lists are unaffected.
+
 ## [0.9.0] - 2026-10-09
 
 ### Added

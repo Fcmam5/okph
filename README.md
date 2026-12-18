@@ -33,6 +33,7 @@ okph affected docs/ledger.md      # ledger.md + everything transitively linking 
 okph affected docs/ledger.md --graph
 okph affected --git HEAD~1         # changed markdown since HEAD~1 + their dependents
 okph affected --git main --graph
+okph affected --git main --graph --collapse 'systems/mobile/modules'  # fold a big directory into one node
 okph affected --git main --root docs  # only look at docs/, ignore the rest of the repo
 okph affected --git main --root docs --md  # same, as a markdown link list
 okph affected --git main --root docs --exclude '**/{index,log}.md'  # skip files entirely
@@ -74,6 +75,17 @@ okph affected --git main --root docs
 
 Files outside `<dir>` are not scanned and never appear in the output. You still write `<file>` and read results relative to where you are, so `--root docs` still prints `docs/ledger.md`.
 
+### Big graphs
+
+`--graph` fails over 500 nodes or edges (GitHub won't render more). Lists and `--md` have no limit. To shrink the diagram:
+
+- `--collapse <dir-glob>` draws each matching directory as one dashed node (`dir/ (N docs)`) instead of every file in it. Changed or queried files stay visible. Display only: nothing is hidden from the list output.
+- `--exclude <glob>` drops files from the graph entirely, so their dependents vanish from `affected` too. Use it for noise like `index.md`, not for real content.
+
+```bash
+okph affected --git main --root docs --graph --collapse 'systems/mobile/modules'
+```
+
 ### Index files
 
 `index.md` and `log.md` are reserved files (spec §3.1): a listing enumerates documents and a log chronicles them — neither relies on them. So links *out of* them don't count as dependencies: they never get added as dependents, and `affected` doesn't propagate through them. Links *to* them still count, and naming one directly works — `deps index.md` lists its links, `dependents index.md` reports what links to it, `affected index.md` includes it as a seed. They're drawn dotted in `graph` output.
@@ -86,7 +98,7 @@ In `--graph` output the queried document is drawn with a filled highlight so it 
 
 Note on scan scope: `graph <path>` recursively reads every `.md` file under `<path>` — including paths outside your cwd (e.g. `okph graph /some/dir`). `deps`/`dependents`/`affected` scan from the current working directory, or from `--root <dir>` when given.
 
-Graphs over 500 nodes or edges fail by default, since many renderers (e.g. GitHub) truncate them. Pass `--allow-large` to render anyway.
+Graphs over 500 nodes or edges fail by default, since many renderers (e.g. GitHub) truncate them. Pass `--allow-large` to render anyway, or see [Big graphs](#big-graphs).
 
 ## API
 

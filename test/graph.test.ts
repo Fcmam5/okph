@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildGraph } from "../src/graph.js";
+import { buildGraph, collapseDirs } from "../src/graph.js";
 
 const docs = [
   { path: "a.md", title: "A", links: [{ text: "B", href: "b.md", kind: "internal" as const, target: "b.md" }] },
@@ -94,5 +94,71 @@ describe("buildGraph edge cases", () => {
         { path: "c159097.md", title: "Y", links: [] },
       ])
     ).toThrow(/Node id collision/);
+  });
+});
+
+describe("collapseDirs", () => {
+  const doc = (p: string, ...targets: string[]) => ({
+    path: p,
+    title: p,
+    links: targets.map((t) => ({ text: t, href: t, kind: "internal" as const, target: t })),
+  });
+  const g = buildGraph([
+    doc("glossary.md"),
+    doc("m/a.md", "glossary.md", "m/b.md"),
+    doc("m/b.md", "m/a.md", "m/deep/c.md"),
+    doc("m/deep/c.md", "m/a.md"),
+    doc("p/x.md", "m/a.md", "m/b.md"),
+  ]);
+
+  it("folds each matching directory into one node, merging edges and dropping internal ones", () => {
+    const c = collapseDirs(g, ["m"]);
+    expect(c.nodes.map((n) => [n.path, n.label])).toEqual([
+      ["glossary.md", "glossary.md"],
+      ["m/", "m/ (3 docs)"],
+      ["p/x.md", "p/x.md"],
+    ]);
+    expect(c.edges).toEqual([
+      { from: "m/", to: "glossary.md" },
+      { from: "p/x.md", to: "m/" },
+    ]);
+  });
+
+  it("uses the shallowest matching ancestor, so nested dirs fold into the outer cluster", () => {
+    expect(collapseDirs(g, ["m/deep", "m"]).nodes.map((n) => n.path)).toEqual([
+      "glossary.md",
+      "m/",
+      "p/x.md",
+    ]);
+    expect(collapseDirs(g, ["**/deep"]).nodes.map((n) => n.label)).toContain("m/deep/ (1 doc)");
+  });
+
+  it("accepts a trailing slash and leaves non-matching graphs alone", () => {
+    expect(collapseDirs(g, ["m/"]).nodes.map((n) => n.path)).toContain("m/");
+    expect(collapseDirs(g, ["nope"])).toEqual(g);
+    expect(collapseDirs(g, [])).toEqual(g);
+  });
+
+  it("never folds kept paths, so seeds stay visible next to their cluster", () => {
+    const c = collapseDirs(g, ["m"], ["m/a.md"]);
+    expect(c.nodes.map((n) => [n.path, n.label])).toEqual([
+      ["glossary.md", "glossary.md"],
+      ["m/", "m/ (2 docs)"],
+      ["m/a.md", "m/a.md"],
+      ["p/x.md", "p/x.md"],
+    ]);
+    expect(c.edges).toEqual([
+      { from: "m/", to: "m/a.md" },
+      { from: "m/a.md", to: "glossary.md" },
+      { from: "m/a.md", to: "m/" },
+      { from: "p/x.md", to: "m/" },
+      { from: "p/x.md", to: "m/a.md" },
+    ]);
+  });
+
+  it("gives cluster nodes stable ids distinct from document ids", () => {
+    const ids = collapseDirs(g, ["m"]).nodes.map((n) => n.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(collapseDirs(g, ["m"]).nodes[1]!.id).toBe(collapseDirs(g, ["m"]).nodes[1]!.id);
   });
 });
