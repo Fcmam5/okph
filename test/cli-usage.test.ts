@@ -344,6 +344,17 @@ describe("graph and readme --collapse", () => {
     expect(stdout).toContain('(["mod/ (2 docs)"])');
   });
 
+  it("keeps the generation flags in the stale-readme hint so it can be copy-pasted", async () => {
+    const { code, stderr } = await capture(
+      ["readme", "README.md", "--collapse", "mod", "--base-url", "https://e.com/d d", "--allow-large", "--check"],
+      tree
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain(
+      "Run: okph readme README.md --base-url 'https://e.com/d d' --collapse mod --allow-large --write"
+    );
+  });
+
   it("reports an unmatched glob as an error, not a silent no-op", async () => {
     await expect(capture(["graph", ".", "--collapse", "zzz"], tree)).rejects.toThrow(
       "collapse 'zzz' matched no directory"

@@ -550,9 +550,14 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
         process.stderr.write(`${shown} is up to date.\n`);
         return 0;
       }
-      process.stderr.write(
-        `${shown} is stale. Run: okph readme ${terminalSafe(shellArg(target))} --write\n`
-      );
+      const flags = [
+        ...(values.root === undefined ? [] : ["--root", values.root]),
+        ...(options.baseUrl === undefined ? [] : ["--base-url", options.baseUrl]),
+        ...collapse.flatMap((g) => ["--collapse", g]),
+        ...(options.allowLarge ? ["--allow-large"] : []),
+      ];
+      const command = ["okph", "readme", target, ...flags, "--write"].map(shellArg).join(" ");
+      process.stderr.write(`${shown} is stale. Run: ${terminalSafe(command)}\n`);
       return 1;
     }
     if (!values.write) {

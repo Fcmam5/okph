@@ -198,6 +198,7 @@ export function getAffected(
   }
 
   const maxDepth = own(options, "depth") ?? Infinity;
+  if (!(maxDepth >= 0)) throw new RangeError("depth must be a non-negative number.");
   const known = new Set(graph.nodes.map((n) => n.path));
   const affected = new Set<string>();
   let level = files.filter((f) => known.has(f));
