@@ -133,13 +133,13 @@ function emitAffected(
 const USAGE = `okph - generate a Mermaid graph of a markdown knowledge base
 
 Usage:
-  okph graph <path> [--base-url <url>] [--allow-large]
+  okph graph <path> [--base-url <url>] [--collapse <glob>...] [--allow-large]
   okph deps <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph dependents <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph affected <file> [--root <dir>] [--graph [--depth <n>] [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph affected --git <base> [--root <dir>] [--graph [--depth <n>] [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph validate [path] [--git <base>] [--strict] [--ignore <kind>...]
-  okph readme <file.md> [--root <dir>] [--base-url <url>] [--allow-large] [--write | --check]
+  okph readme <file.md> [--root <dir>] [--base-url <url>] [--collapse <glob>...] [--allow-large] [--write | --check]
 
 Options:
   --base-url <url>  Emit absolute links joined onto <url> (graph clicks and
@@ -154,12 +154,13 @@ Options:
   --exclude <glob>  Drop matching files from the graph (repeatable, matched
                     against root-relative, /-separated paths).
                     E.g. '**/{index,log}.md'.
-  --collapse <glob> With --graph: draw each matching directory as one dashed
-                    node (\`dir/ (N docs)\`) instead of every file in it, so a
-                    big folder fits the size limit. Repeatable; matched against
+  --collapse <glob> Draw each matching directory as one dashed node
+                    (\`dir/ (N docs)\`) instead of every file in it, so a big
+                    folder fits the size limit. Repeatable; matched against
                     root-relative directory paths, e.g. 'systems/mobile/modules'.
-                    The queried or changed files stay visible; lists and --md
-                    are unaffected.
+                    deps/dependents/affected: needs --graph; the queried or
+                    changed files stay visible; lists and --md are unaffected.
+                    graph/readme: a glob matching no directory is an error.
   --depth <n>       affected --graph: draw only documents within <n> links of
                     the changed or queried files (1 = direct dependents). A
                     stderr note says how many were left out; lists and --md
@@ -248,13 +249,14 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     return 1;
   }
   const exclude = values.exclude ?? [];
-  if (values.collapse !== undefined && !isDocCommand) {
+  const collapsesWholeBundle = command === "graph" || command === "readme";
+  if (values.collapse !== undefined && !isDocCommand && !collapsesWholeBundle) {
     process.stderr.write(
-      `Error: --collapse is only supported by the deps, dependents, and affected commands.\n\n${USAGE}`
+      `Error: --collapse is only supported by the graph, readme, deps, dependents, and affected commands.\n\n${USAGE}`
     );
     return 1;
   }
-  if (values.collapse !== undefined && !values.graph) {
+  if (values.collapse !== undefined && isDocCommand && !values.graph) {
     process.stderr.write(
       `Error: --collapse needs --graph; lists and --md always name every file.\n\n${USAGE}`
     );
@@ -486,7 +488,8 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     process.stderr.write(`Missing <path>.\n\n${USAGE}`);
     return 1;
   }
-  const options: { baseUrl?: string; allowLarge?: boolean } = {};
+  const options: { baseUrl?: string; allowLarge?: boolean; collapse?: string[] } = {};
+  if (collapse.length > 0) options.collapse = collapse;
   if (values["base-url"]) options.baseUrl = values["base-url"];
   if (values["allow-large"]) options.allowLarge = true;
 

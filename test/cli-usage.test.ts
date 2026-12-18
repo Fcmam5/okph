@@ -65,7 +65,7 @@ describe("flag guards", () => {
     [["graph", ".", "--include-nav"], "--include-nav is only supported"],
     [["validate", ".", "--md"], "--md is only supported"],
     [["validate", ".", "--exclude", "x"], "--exclude is only supported"],
-    [["validate", ".", "--collapse", "x"], "--collapse is only supported"],
+    [["validate", ".", "--collapse", "x"], "--collapse is only supported by the graph, readme"],
     [["deps", "a.md", "--collapse", "x"], "--collapse needs --graph"],
     [["deps", "a.md", "--graph", "--collapse", "x".repeat(257)], "--collapse glob exceeds 256"],
     [["readme", "a.md", "--include-nav"], "--include-nav is only supported"],
@@ -314,6 +314,40 @@ describe("doc command --graph size limit", () => {
     const list = await capture(["affected", "hub.md"], hub);
     expect(list.code).toBe(0);
     expect(list.stdout.trim().split("\n")).toHaveLength(502);
+  });
+});
+
+describe("graph and readme --collapse", () => {
+  let tree: string;
+  beforeAll(async () => {
+    tree = await mkdtemp(path.join(tmpdir(), "okph-usage-collapse-"));
+    await mkdir(path.join(tree, "mod"));
+    await writeFile(path.join(tree, "top.md"), "# Top\n");
+    for (const n of ["x", "y"]) {
+      await writeFile(path.join(tree, "mod", `${n}.md`), "# M\n\n[t](../top.md)\n");
+    }
+    await writeFile(path.join(tree, "README.md"), "<!-- okph:start -->\n<!-- okph:end -->\n");
+  });
+  afterAll(async () => {
+    await rm(tree, { recursive: true, force: true });
+  });
+
+  it("collapses a directory in graph output", async () => {
+    const { code, stdout } = await capture(["graph", ".", "--collapse", "mod"], tree);
+    expect(code).toBe(0);
+    expect(stdout).toContain('(["mod/ (2 docs)"])');
+  });
+
+  it("collapses a directory in the readme block", async () => {
+    const { code, stdout } = await capture(["readme", "README.md", "--collapse", "mod"], tree);
+    expect(code).toBe(0);
+    expect(stdout).toContain('(["mod/ (2 docs)"])');
+  });
+
+  it("reports an unmatched glob as an error, not a silent no-op", async () => {
+    await expect(capture(["graph", ".", "--collapse", "zzz"], tree)).rejects.toThrow(
+      "collapse 'zzz' matched no directory"
+    );
   });
 });
 

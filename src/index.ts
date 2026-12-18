@@ -3,7 +3,7 @@ import path from "node:path";
 import { discover, toPosix } from "./discover.js";
 import { MAX_CONCURRENT_READS, MAX_DOC_BYTES, mapLimit } from "./limits.js";
 import { parseDoc } from "./parse.js";
-import { buildGraph, neighborhood, type Graph, type GraphInput } from "./graph.js";
+import { buildGraph, collapseDirs, neighborhood, type Graph, type GraphInput } from "./graph.js";
 import { MAX_GRAPH_SIZE, exceedsGraphSize, renderMermaid, type RenderOptions } from "./mermaid.js";
 import { globProblem, own, terminalSafe } from "./security.js";
 
@@ -93,6 +93,17 @@ export async function loadGraph(root: string, options: LoadGraphOptions = {}): P
   return buildGraph(docs);
 }
 
+/** Options for {@link generateMermaid}. */
+export interface GenerateOptions extends RenderOptions {
+  /**
+   * Directory globs (relative to the scanned root) to draw as one node each,
+   * e.g. `systems/mobile/modules`, so a big directory fits the size limit.
+   * When rendering a single file, that file stays visible. Display only.
+   * A glob that matches no directory is an error.
+   */
+  readonly collapse?: readonly string[];
+}
+
 /**
  * Read markdown documents and render a clickable Mermaid graph.
  *
@@ -107,18 +118,28 @@ export async function loadGraph(root: string, options: LoadGraphOptions = {}): P
  */
 export async function generateMermaid(
   root: string,
-  options: RenderOptions = {}
+  options: GenerateOptions = {}
 ): Promise<string> {
   const info = await stat(root);
   let graph: Graph;
+  let keep: string[] = [];
   if (info.isFile()) {
     const dir = path.dirname(root);
-    graph = neighborhood(await loadGraph(dir), toPosix(path.basename(root)));
+    const rel = toPosix(path.basename(root));
+    graph = neighborhood(await loadGraph(dir), rel);
+    keep = [rel];
     if (graph.nodes.length === 0) {
       throw new Error(`Not a known document: ${root}`);
     }
   } else {
     graph = await loadGraph(root);
+  }
+  const unmatched: string[] = [];
+  graph = collapseDirs(graph, own(options, "collapse") ?? [], keep, unmatched);
+  if (unmatched.length > 0) {
+    throw new Error(
+      `collapse '${terminalSafe(unmatched[0]!)}' matched no directory (globs are relative to the scanned root, e.g. 'systems/mobile/modules').`
+    );
   }
   if (!own(options, "allowLarge") && exceedsGraphSize(graph)) {
     throw new Error(
