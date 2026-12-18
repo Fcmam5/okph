@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { safeHref, escapeLabel, terminalSafe, globProblem } from "../../src/security.js";
 import { loadGraph } from "../../src/index.js";
 
@@ -141,7 +144,7 @@ describe("safeHref remaining branches", () => {
 
 describe("globProblem", () => {
   it("accepts ordinary and modestly braced globs", () => {
-    for (const g of ["a.md", "**/{index,log}.md", "systems/mobile/modules", "{a,b}/{c,d}"]) {
+    for (const g of ["a.md", "**/{index,log}.md", "systems/mobile/modules", "{a,b}/{c,d}", "m/**", "**/deep", "**/mod*"]) {
       expect(globProblem(g)).toBeNull();
     }
   });
@@ -155,6 +158,7 @@ describe("globProblem", () => {
     expect(globProblem("{a,b}".repeat(16))).toContain("braces");
     expect(globProblem("*(a|aa)b")).toContain("extglob");
     expect(globProblem("*a*a*a*b")).toContain("single-star");
+    expect(globProblem("**a**a**a**a**a**a**a**b")).toContain("single-star");
     expect(globProblem("{" + "a,".repeat(40) + "b}")).toContain("braces");
   });
 });
@@ -162,5 +166,21 @@ describe("globProblem", () => {
 describe("loadGraph exclude globs", () => {
   it("refuses a glob that would hang matching instead of running it", async () => {
     await expect(loadGraph(".", { exclude: ["*a*a*a*a*b"] })).rejects.toThrow(/Invalid exclude glob/);
+  });
+});
+
+describe("loadGraph exclude snapshot", () => {
+  it("applies the exclude list as it was when the call started", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "okph-snap-"));
+    try {
+      await writeFile(path.join(dir, "a.md"), "# A\n");
+      await writeFile(path.join(dir, "b.md"), "# B\n");
+      const exclude = ["a.md"];
+      const pending = loadGraph(dir, { exclude });
+      exclude.push("b.md", "*a*a*a*a*b");
+      expect((await pending).nodes.map((n) => n.path)).toEqual(["b.md"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

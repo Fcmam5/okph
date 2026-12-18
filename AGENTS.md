@@ -57,7 +57,7 @@ This tool is used in security-sensitive environments. Everything it reads is hos
 
 - **Spec-first.** `okf/v02-SPEC.md` decides what is an error vs a warning: `validate` errors are spec MUSTs (§11); warnings are SHOULDs and tolerated issues. Do not invent requirements, and do not reject bundles for things §11 says consumers must tolerate (broken links, missing `index.md`, unknown keys).
 - **Scoped validation never hides errors.** `validate --git` scans the whole bundle and reports every error; only warnings are scoped. `orphan`, `recommended-index` and `okf-version-*` stay bundle-wide, and `index.md`/`log.md` links count toward scope. If scoping fails, validate everything.
-- **Reserved files aren't dependencies.** Links out of `index.md`/`log.md` are excluded from dependents/affected via `isReservedFile` — filename-based, no edge type field.
+- **Reserved files aren't dependencies.** Links out of `index.md`/`log.md` are excluded from dependents/affected via `isReservedFile` — filename-based, no edge type field (the one exception is the display-only `nav` flag `collapseDirs` sets on cluster edges so the renderer keeps them dotted).
 
 - **Collapsing is display-only.** `collapseDirs` runs after traversal, just before rendering; never feed its output to `getAffected` or a list/`--md` path. Cluster nodes are the only paths ending in `/`.
 - **Every `--graph` path goes through `emitGraph`** in `bin/okph.ts` so the 500 limit and `--collapse` apply uniformly.

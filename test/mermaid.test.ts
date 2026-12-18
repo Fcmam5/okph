@@ -88,6 +88,19 @@ describe("renderMermaid clusters", () => {
     expect(out).toContain(`click ${id} "m/"`);
   });
 
+  it("draws a navigation-only cluster edge dotted", () => {
+    const nav = collapseDirs(
+      buildGraph([
+        { path: "m/index.md", title: "I", links: [{ text: "T", href: "t.md", kind: "internal", target: "t.md" }] },
+        { path: "t.md", title: "T", links: [] },
+      ]),
+      ["m"]
+    );
+    const from = nav.nodes.find((n) => n.path === "m/")!.id;
+    const to = nav.nodes.find((n) => n.path === "t.md")!.id;
+    expect(renderMermaid(nav)).toContain(`${from} -.-> ${to}`);
+  });
+
   it("lets a highlight style replace the cluster style", () => {
     const out = renderMermaid(g, { deleted: ["m/"] });
     expect(out).toContain(`style ${id} fill:#ef9a9a`);

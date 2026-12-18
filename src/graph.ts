@@ -25,6 +25,8 @@ export interface GraphNode {
 export interface GraphEdge {
   readonly from: string;
   readonly to: string;
+  /** Set only on collapsed-directory edges whose every folded source was a reserved file. */
+  readonly nav?: true;
 }
 
 /** Options for the dependent-side traversals. */
@@ -289,17 +291,24 @@ export function collapseDirs(
   }
 
   const to = (p: string) => clusterOf.get(p) ?? p;
-  const seen = new Set<string>();
-  const edges: GraphEdge[] = [];
+  const merged = new Map<string, { from: string; to: string; nav: boolean }>();
   for (const e of graph.edges) {
     const from = to(e.from);
     const dest = to(e.to);
+    if (from === dest && clusterOf.has(e.from)) continue;
+    const nav = e.nav === true || isReservedFile(e.from);
     const key = `${from}\u0000${dest}`;
-    if (from === dest || seen.has(key)) continue;
-    seen.add(key);
-    edges.push({ from, to: dest });
+    const prev = merged.get(key);
+    if (prev) prev.nav &&= nav;
+    else merged.set(key, { from, to: dest, nav });
   }
-  edges.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
+  const edges: GraphEdge[] = [...merged.values()]
+    .map(({ from, to: dest, nav }) =>
+      nav && from.endsWith("/")
+        ? { from, to: dest, nav: true as const }
+        : { from, to: dest }
+    )
+    .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
   return { nodes, edges };
 }
 

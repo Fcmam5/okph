@@ -156,6 +156,28 @@ describe("collapseDirs", () => {
     ]);
   });
 
+  it("keeps an explicit self-link on a document that is not folded", () => {
+    const self = buildGraph([doc("a.md", "a.md", "m/b.md"), doc("m/b.md")]);
+    expect(collapseDirs(self, ["m"]).edges).toEqual([
+      { from: "a.md", to: "a.md" },
+      { from: "a.md", to: "m/" },
+    ]);
+  });
+
+  it("marks a cluster edge as navigation only when every folded source was a reserved file", () => {
+    const nav = buildGraph([
+      doc("m/index.md", "t.md"),
+      doc("m/a.md", "u.md"),
+      doc("m/log.md", "u.md"),
+      doc("t.md"),
+      doc("u.md"),
+    ]);
+    expect(collapseDirs(nav, ["m"]).edges).toEqual([
+      { from: "m/", to: "t.md", nav: true },
+      { from: "m/", to: "u.md" },
+    ]);
+  });
+
   it("treats a trailing /** like the directory itself", () => {
     expect(collapseDirs(g, ["m/**"]).nodes.map((n) => n.path)).toEqual(["glossary.md", "m/", "p/x.md"]);
   });

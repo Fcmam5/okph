@@ -64,7 +64,7 @@ export { MAX_DOC_BYTES } from "./limits.js";
  * @throws If a discovered file exceeds {@link MAX_DOC_BYTES}.
  */
 export async function loadGraph(root: string, options: LoadGraphOptions = {}): Promise<Graph> {
-  const exclude = own(options, "exclude") ?? [];
+  const exclude = [...(own(options, "exclude") ?? [])];
   for (const g of exclude) {
     const problem = globProblem(g);
     if (problem) throw new Error(`Invalid exclude glob: ${problem}.`);

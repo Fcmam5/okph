@@ -33,7 +33,8 @@ export function globProblem(glob: string): string | null {
   const count = (re: RegExp) => glob.match(re)?.length ?? 0;
   if (count(/\{/g) > 4 || count(/,/g) > 16) return "has too many braces or alternatives";
   if (/[?*+@!]\(/.test(glob)) return "uses extglob groups, which are not supported";
-  if (count(/\*/g) - 2 * count(/\*\*/g) > 2) return "has more than 2 single-star wildcards";
+  const singleStars = glob.replace(/(^|\/)\*\*(?=\/|$)/g, "$1").match(/\*/g)?.length ?? 0;
+  if (singleStars > 2) return "has more than 2 single-star wildcards";
   return null;
 }
 
