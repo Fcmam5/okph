@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { isReservedFile } from "./discover.js";
 import type { ParsedLink } from "./parse.js";
-import { own } from "./security.js";
+import { globProblem, own } from "./security.js";
 
 /** Input to the graph builder: a parsed doc plus its root-relative path. */
 export interface GraphInput {
@@ -220,32 +220,58 @@ export function inducedSubgraph(graph: Graph, paths: readonly string[]): Graph {
  * Display-only view: every node under a directory matching one of `dirs`
  * (globs against root-relative, /-separated directory paths) is folded into
  * a single cluster node with path `<dir>/` and label `<dir>/ (N docs)`.
- * The shallowest matching ancestor wins. Edges are redirected to the
- * cluster, deduplicated, and dropped when both ends land in the same
- * cluster. Paths in `keep` are never folded, so seeds stay visible.
+ * The shallowest matching ancestor wins; a trailing `/` or `/**` names the
+ * directory itself. Edges are redirected to the cluster, deduplicated, and
+ * dropped when both ends land in the same cluster. Paths in `keep` are never
+ * folded, so seeds stay visible. Globs that matched no directory are
+ * appended to `unmatched` (when given), so callers can flag a typo.
  *
  * Use it on a graph about to be rendered, never before a traversal: it
  * changes which paths exist.
+ *
+ * @throws If a glob is unsafe to match (see `globProblem`), or a cluster id
+ * collides with a node id.
  */
 export function collapseDirs(
   graph: Graph,
   dirs: readonly string[],
-  keep: readonly string[] = []
+  keep: readonly string[] = [],
+  unmatched: string[] = []
 ): Graph {
-  const globs = dirs.map((d) => d.replace(/\/+$/, ""));
+  for (const d of dirs) {
+    const problem = globProblem(d);
+    if (problem) throw new Error(`Invalid collapse glob: ${problem}.`);
+  }
+  const globs = dirs.map((d) => d.replace(/\/+$/, "").replace(/\/\*\*$/, ""));
+  const hit = new Set<number>();
+  const memo = new Map<string, boolean>();
+  const matches = (dir: string) => {
+    let found = memo.get(dir);
+    if (found === undefined) {
+      found = false;
+      globs.forEach((g, i) => {
+        if (path.matchesGlob(dir, g)) {
+          hit.add(i);
+          found = true;
+        }
+      });
+      memo.set(dir, found);
+    }
+    return found;
+  };
+
   const kept = new Set(keep);
   const clusterOf = new Map<string, string>();
   for (const { path: p } of graph.nodes) {
-    if (kept.has(p)) continue;
     const parts = p.split("/");
+    let outer: string | undefined;
     for (let i = 1; i < parts.length; i++) {
       const dir = parts.slice(0, i).join("/");
-      if (globs.some((g) => path.matchesGlob(dir, g))) {
-        clusterOf.set(p, `${dir}/`);
-        break;
-      }
+      if (matches(dir)) outer ??= dir;
     }
+    if (outer !== undefined && !kept.has(p)) clusterOf.set(p, `${outer}/`);
   }
+  dirs.forEach((d, i) => hit.has(i) || unmatched.push(d));
   if (clusterOf.size === 0) return graph;
 
   const counts = new Map<string, number>();
@@ -258,6 +284,9 @@ export function collapseDirs(
   const nodes = [...graph.nodes.filter((n) => !clusterOf.has(n.path)), ...clusters].sort((a, b) =>
     a.path.localeCompare(b.path)
   );
+  if (new Set(nodes.map((n) => n.id)).size !== nodes.length) {
+    throw new Error("Node id collision: a collapsed directory produced the same node id as another node.");
+  }
 
   const to = (p: string) => clusterOf.get(p) ?? p;
   const seen = new Set<string>();
@@ -275,7 +304,7 @@ export function collapseDirs(
 }
 
 /** Deterministic, collision-resistant, Mermaid-safe node id from a path. */
-function nodeId(path: string): string {
-  const hash = createHash("sha256").update(path).digest("hex").slice(0, 8);
+function nodeId(value: string): string {
+  const hash = createHash("sha256").update(value).digest("hex").slice(0, 8);
   return `n_${hash}`;
 }

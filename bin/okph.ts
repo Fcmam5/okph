@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { MAX_GRAPH_SIZE, exceedsGraphSize } from "../src/mermaid.js";
 import { collapseDirs } from "../src/graph.js";
+import { globProblem } from "../src/security.js";
 import { injectGraph, writeFileAtomic } from "../src/readme.js";
 import {
   MAX_DOC_BYTES,
@@ -84,7 +85,13 @@ function emitGraph(input: Graph, renderOpts: RenderOptions, collapse: string[] =
     ...(renderOpts.added ?? []),
     ...(renderOpts.deleted ?? []),
   ];
-  const graph = collapseDirs(input, collapse, keep);
+  const unmatched: string[] = [];
+  const graph = collapseDirs(input, collapse, keep, unmatched);
+  for (const g of unmatched) {
+    process.stderr.write(
+      `Note: --collapse '${terminalSafe(g)}' matched no directory (globs are relative to --root, e.g. 'systems/mobile/modules').\n`
+    );
+  }
   if (!renderOpts.allowLarge && exceedsGraphSize(graph)) {
     process.stderr.write(
       `Error: graph has ${graph.nodes.length} nodes and ${graph.edges.length} edges, over the ${MAX_GRAPH_SIZE} node/edge limit (GitHub will not render it). Drop the --graph flag for the full list, fold folders with --collapse <dir-glob>, drop files with --exclude <glob>, or pass --allow-large to render anyway.\n`
@@ -227,12 +234,6 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     return 1;
   }
   const exclude = values.exclude ?? [];
-  // Glob compilation can blow up exponentially on pathological patterns
-  // (e.g. long runs of braces); paths can't exceed 255 bytes anyway.
-  if (exclude.some((g) => g.length > 256)) {
-    process.stderr.write(`Error: --exclude glob exceeds 256 characters.\n\n${USAGE}`);
-    return 1;
-  }
   if (values.collapse !== undefined && !isDocCommand) {
     process.stderr.write(
       `Error: --collapse is only supported by the deps, dependents, and affected commands.\n\n${USAGE}`
@@ -245,10 +246,22 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     );
     return 1;
   }
-  const collapse = values.collapse ?? [];
-  if (collapse.some((g) => g.length > 256)) {
-    process.stderr.write(`Error: --collapse glob exceeds 256 characters.\n\n${USAGE}`);
+  if (values["allow-large"] && isDocCommand && !values.graph) {
+    process.stderr.write(
+      `Error: --allow-large needs --graph on the deps, dependents, and affected commands.\n\n${USAGE}`
+    );
     return 1;
+  }
+  const collapse = values.collapse ?? [];
+  // Glob matching backtracks and can hang on pathological patterns.
+  for (const [flag, globs] of [["--exclude", exclude], ["--collapse", collapse]] as const) {
+    for (const g of globs) {
+      const problem = globProblem(g);
+      if (problem) {
+        process.stderr.write(`Error: ${flag} glob ${problem}.\n\n${USAGE}`);
+        return 1;
+      }
+    }
   }
   const ignore = values.ignore ?? [];
   if (ignore.length > 0 && command !== "validate") {

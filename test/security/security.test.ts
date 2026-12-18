@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { safeHref, escapeLabel, terminalSafe } from "../../src/security.js";
+import { safeHref, escapeLabel, terminalSafe, globProblem } from "../../src/security.js";
+import { loadGraph } from "../../src/index.js";
 
 describe("safeHref", () => {
   it("allows relative paths when no base url", () => {
@@ -135,5 +136,31 @@ describe("safeHref remaining branches", () => {
     expect(safeHref("%2e%2e/x.md", "https://example.com/docs")).toBe(
       "https://example.com/docs/%252e%252e/x.md"
     );
+  });
+});
+
+describe("globProblem", () => {
+  it("accepts ordinary and modestly braced globs", () => {
+    for (const g of ["a.md", "**/{index,log}.md", "systems/mobile/modules", "{a,b}/{c,d}"]) {
+      expect(globProblem(g)).toBeNull();
+    }
+  });
+
+  it("rejects over-long globs", () => {
+    expect(globProblem("x".repeat(257))).toBe("exceeds 256 characters");
+  });
+
+  it("rejects numeric brace ranges and brace explosions that would hang matching", () => {
+    expect(globProblem("{1..9999999}")).toContain("range");
+    expect(globProblem("{a,b}".repeat(16))).toContain("braces");
+    expect(globProblem("*(a|aa)b")).toContain("extglob");
+    expect(globProblem("*a*a*a*b")).toContain("single-star");
+    expect(globProblem("{" + "a,".repeat(40) + "b}")).toContain("braces");
+  });
+});
+
+describe("loadGraph exclude globs", () => {
+  it("refuses a glob that would hang matching instead of running it", async () => {
+    await expect(loadGraph(".", { exclude: ["*a*a*a*a*b"] })).rejects.toThrow(/Invalid exclude glob/);
   });
 });

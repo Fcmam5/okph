@@ -80,6 +80,23 @@ describe("flag guards", () => {
     });
   }
 
+  it("rejects globs that would hang matching, for both flags", async () => {
+    for (const flag of ["--exclude", "--collapse"]) {
+      for (const glob of ["{1..9999999}", "{a,b}".repeat(16)]) {
+        const argv = ["deps", "a.md", ...(flag === "--collapse" ? ["--graph"] : []), flag, glob];
+        const { code, stderr } = await capture(argv, dir);
+        expect(code).toBe(1);
+        expect(stderr).toContain(`${flag} glob`);
+      }
+    }
+  });
+
+  it("rejects --allow-large on a doc command without --graph", async () => {
+    const { code, stderr } = await capture(["deps", "a.md", "--allow-large"], dir);
+    expect(code).toBe(1);
+    expect(stderr).toContain("--allow-large needs --graph");
+  });
+
   it("rejects an over-long --exclude glob", async () => {
     const { code, stderr } = await capture(["deps", "a.md", "--exclude", "x".repeat(257)], dir);
     expect(code).toBe(1);
@@ -187,8 +204,10 @@ describe("graph command", () => {
 
 describe("doc command --graph size limit", () => {
   let hub: string;
+  let big: string;
   beforeAll(async () => {
-    hub = path.join(dir, "hub");
+    big = await mkdtemp(path.join(tmpdir(), "okph-usage-big-"));
+    hub = path.join(big, "hub");
     await mkdir(hub);
     await writeFile(path.join(hub, "hub.md"), "# Hub\n");
     for (let i = 0; i < 501; i++) {
@@ -206,15 +225,19 @@ describe("doc command --graph size limit", () => {
     }
   });
 
+  afterAll(async () => {
+    await rm(big, { recursive: true, force: true });
+  });
+
   it("--collapse folds a directory into one cluster, keeping the seed, and fits the limit", async () => {
-    await writeFile(path.join(dir, "gloss.md"), "# Gloss\n");
-    await mkdir(path.join(dir, "mod"), { recursive: true });
+    await writeFile(path.join(big, "gloss.md"), "# Gloss\n");
+    await mkdir(path.join(big, "mod"), { recursive: true });
     for (const n of ["x", "y"]) {
-      await writeFile(path.join(dir, "mod", `${n}.md`), "# M\n\n[g](../gloss.md)\n");
+      await writeFile(path.join(big, "mod", `${n}.md`), "# M\n\n[g](../gloss.md)\n");
     }
     const { code, stdout } = await capture(
       ["affected", "gloss.md", "--graph", "--collapse", "mod"],
-      dir
+      big
     );
     expect(code).toBe(0);
     expect(stdout).toContain('(["mod/ (2 docs)"])');
@@ -223,12 +246,13 @@ describe("doc command --graph size limit", () => {
 
     const fits = await capture(
       ["affected", "hub/hub.md", "--graph", "--collapse", "hub"],
-      dir
+      big
     );
     expect(fits.code).toBe(0);
     expect(fits.stdout).toContain('(["hub/ (501 docs)"])');
-    const nope = await capture(["affected", "hub/hub.md", "--graph", "--collapse", "zzz"], dir);
+    const nope = await capture(["affected", "hub/hub.md", "--graph", "--collapse", "zzz"], big);
     expect(nope.code).toBe(1);
+    expect(nope.stderr).toContain("--collapse 'zzz' matched no directory");
   });
 
   it("renders anyway with --allow-large, and lists are never limited", async () => {

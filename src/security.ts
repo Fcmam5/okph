@@ -19,6 +19,24 @@ export function own<T extends object, K extends keyof T>(obj: T, key: K): T[K] |
   return Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
+const MAX_GLOB_LENGTH = 256;
+
+/**
+ * Why `glob` is refused, or `null` when it is safe to match. Glob matching
+ * backtracks: a 10-character pattern like `*a*a*a*a*b`, or `{1..9999999}`,
+ * hangs the process on a long filename, and the length cap alone does not
+ * prevent it. Every user-supplied glob must pass here before it is matched.
+ */
+export function globProblem(glob: string): string | null {
+  if (glob.length > MAX_GLOB_LENGTH) return `exceeds ${MAX_GLOB_LENGTH} characters`;
+  if (/\{[^}]*\.\./.test(glob)) return "contains a brace range ({a..b}), which is not supported";
+  const count = (re: RegExp) => glob.match(re)?.length ?? 0;
+  if (count(/\{/g) > 4 || count(/,/g) > 16) return "has too many braces or alternatives";
+  if (/[?*+@!]\(/.test(glob)) return "uses extglob groups, which are not supported";
+  if (count(/\*/g) - 2 * count(/\*\*/g) > 2) return "has more than 2 single-star wildcards";
+  return null;
+}
+
 /** Schemes that are explicitly allowed in absolute links. */
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
 

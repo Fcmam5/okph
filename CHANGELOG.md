@@ -13,8 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--collapse <glob>` on `deps`/`dependents`/`affected` (with `--graph`, repeatable) — draws each matching directory as one dashed node labelled `dir/ (N docs)`, so a large directory fits the 500 node/edge limit. Display only: lists and `--md` still name every file, and changed or queried files stay visible.
 
+### Security
+
+- `--exclude` and `--collapse` globs are now checked before matching. Glob matching backtracks, so a short pattern (`*a*a*a*a*b`, `{1..9999999}`, 16 `{a,b}` groups, `*(a|aa)*(a|aa)b`) could hang the process against a long filename; the old 256-character cap did not prevent it. Patterns with brace ranges, many braces or alternatives, extglob groups, or more than two single-star wildcards are rejected with an error. `loadGraph({ exclude })` enforces the same for library users.
+- Collapsed-directory node ids are checked for collisions and the run fails rather than merging two nodes in the diagram.
+
 ### Changed
 
+- **Breaking:** `--exclude` globs using extglobs (`+(a|b)`), brace ranges (`{1..9}`) or more than two single-star wildcards are now rejected. Split them into several `--exclude` flags.
+- `--allow-large` is now rejected on `deps`/`dependents`/`affected` unless `--graph` is given, instead of being silently ignored.
 - `deps`/`dependents`/`affected` with `--graph` now enforce the 500 node/edge limit like `graph` does: oversized output exits `1` with a message instead of printing a diagram GitHub can't render. Pass `--allow-large` to render anyway, or use `--collapse`. Lists are unaffected.
 
 ## [0.9.0] - 2026-10-09

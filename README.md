@@ -79,7 +79,7 @@ Files outside `<dir>` are not scanned and never appear in the output. You still 
 
 `--graph` fails over 500 nodes or edges (GitHub won't render more). Lists and `--md` have no limit. To shrink the diagram:
 
-- `--collapse <dir-glob>` draws each matching directory as one dashed node (`dir/ (N docs)`) instead of every file in it. Changed or queried files stay visible. Display only: nothing is hidden from the list output.
+- `--collapse <dir-glob>` draws each matching directory as one dashed node (`dir/ (N docs)`) instead of every file in it. Changed or queried files stay visible (even inside a collapsed directory). Display only: nothing is hidden from the list output. Globs are relative to `--root`; `m/` and `m/**` both mean the directory `m`, and a glob that matches nothing prints a note on stderr. Globs can't use brace ranges, extglobs or more than two `*`.
 - `--exclude <glob>` drops files from the graph entirely, so their dependents vanish from `affected` too. Use it for noise like `index.md`, not for real content.
 
 ```bash

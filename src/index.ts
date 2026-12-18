@@ -5,7 +5,7 @@ import { MAX_CONCURRENT_READS, MAX_DOC_BYTES, mapLimit } from "./limits.js";
 import { parseDoc } from "./parse.js";
 import { buildGraph, neighborhood, type Graph, type GraphInput } from "./graph.js";
 import { MAX_GRAPH_SIZE, exceedsGraphSize, renderMermaid, type RenderOptions } from "./mermaid.js";
-import { own, terminalSafe } from "./security.js";
+import { globProblem, own, terminalSafe } from "./security.js";
 
 export { discover, toPosix, resolveDocPath, isReservedFile } from "./discover.js";
 export { parseDoc } from "./parse.js";
@@ -65,6 +65,10 @@ export { MAX_DOC_BYTES } from "./limits.js";
  */
 export async function loadGraph(root: string, options: LoadGraphOptions = {}): Promise<Graph> {
   const exclude = own(options, "exclude") ?? [];
+  for (const g of exclude) {
+    const problem = globProblem(g);
+    if (problem) throw new Error(`Invalid exclude glob: ${problem}.`);
+  }
   const files = (await discover(root)).filter(
     (rel) => !exclude.some((glob) => path.matchesGlob(rel, glob))
   );

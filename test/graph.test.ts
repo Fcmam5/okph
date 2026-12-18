@@ -156,6 +156,23 @@ describe("collapseDirs", () => {
     ]);
   });
 
+  it("treats a trailing /** like the directory itself", () => {
+    expect(collapseDirs(g, ["m/**"]).nodes.map((n) => n.path)).toEqual(["glossary.md", "m/", "p/x.md"]);
+  });
+
+  it("throws rather than merge a cluster with a document whose node id collides", () => {
+    const clusterId = collapseDirs(g, ["m"]).nodes.find((n) => n.path === "m/")!.id;
+    const forged = {
+      nodes: [...g.nodes.filter((n) => n.path === "glossary.md").map((n) => ({ ...n, id: clusterId })), ...g.nodes.filter((n) => n.path.startsWith("m/"))],
+      edges: [],
+    };
+    expect(() => collapseDirs(forged, ["m"])).toThrow(/Node id collision/);
+  });
+
+  it("refuses globs that would hang matching", () => {
+    expect(() => collapseDirs(g, ["{1..9999999}"])).toThrow(/range/);
+  });
+
   it("gives cluster nodes stable ids distinct from document ids", () => {
     const ids = collapseDirs(g, ["m"]).nodes.map((n) => n.id);
     expect(new Set(ids).size).toBe(ids.length);
