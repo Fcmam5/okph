@@ -202,6 +202,58 @@ describe("graph command", () => {
   });
 });
 
+describe("affected --depth", () => {
+  let chain: string;
+  beforeAll(async () => {
+    chain = await mkdtemp(path.join(tmpdir(), "okph-usage-depth-"));
+    await writeFile(path.join(chain, "a.md"), "# A\n");
+    await writeFile(path.join(chain, "b.md"), "# B\n\n[a](a.md)\n");
+    await writeFile(path.join(chain, "c.md"), "# C\n\n[b](b.md)\n");
+    await writeFile(path.join(chain, "d.md"), "# D\n\n[c](c.md)\n");
+  });
+  afterAll(async () => {
+    await rm(chain, { recursive: true, force: true });
+  });
+
+  it("limits the diagram, says what was left out, and never limits the list", async () => {
+    const g = await capture(["affected", "a.md", "--graph", "--depth", "1"], chain);
+    expect(g.code).toBe(0);
+    expect(g.stdout).toContain('["B"]');
+    expect(g.stdout).not.toContain('["C"]');
+    expect(g.stderr).toContain("2 more affected docs beyond depth 1");
+    const list = await capture(["affected", "a.md"], chain);
+    expect(list.stdout.trim().split("\n")).toEqual(["a.md", "b.md", "c.md", "d.md"]);
+  });
+
+  it("stays silent when nothing is beyond the depth, and uses the singular for one", async () => {
+    const all = await capture(["affected", "a.md", "--graph", "--depth", "3"], chain);
+    expect(all.stderr).not.toContain("beyond depth");
+    const one = await capture(["affected", "a.md", "--graph", "--depth", "2"], chain);
+    expect(one.stderr).toContain("1 more affected doc beyond depth 2");
+  });
+
+  it("works with --git, counting from every changed file", async () => {
+    const { code, stdout } = await capture(["affected", "--git", "base", "--graph", "--depth", "1"], repo);
+    expect(code).toBe(0);
+    expect(stdout).toContain('["A"]');
+  });
+
+  it("rejects bad uses with an actionable error", async () => {
+    const cases: [string[], string][] = [
+      [["affected", "a.md", "--depth", "1"], "--depth needs --graph"],
+      [["deps", "a.md", "--graph", "--depth", "1"], "--depth is only supported by the affected command"],
+      [["affected", "a.md", "--graph", "--depth", "0"], "--depth must be a whole number of 1 or more"],
+      [["affected", "a.md", "--graph", "--depth", "x"], "--depth must be a whole number of 1 or more"],
+      [["affected", "a.md", "--graph", "--depth", "1.5"], "--depth must be a whole number of 1 or more"],
+    ];
+    for (const [argv, message] of cases) {
+      const { code, stderr } = await capture(argv, chain);
+      expect(code).toBe(1);
+      expect(stderr).toContain(message);
+    }
+  });
+});
+
 describe("doc command --graph size limit", () => {
   let hub: string;
   let big: string;

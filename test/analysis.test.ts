@@ -91,6 +91,21 @@ describe("getAffected", () => {
     expect(getAffected(g, ["payments.md"])).toEqual(["payments.md"]);
   });
 
+  it("stops at depth N hops from the nearest seed", () => {
+    const g = buildGraph(docs);
+    expect(getAffected(g, ["ledger.md"], { depth: 1 })).toEqual(["ledger.md", "settlement.md"]);
+    expect(getAffected(g, ["ledger.md"], { depth: 2 })).toEqual(["ledger.md", "payments.md", "settlement.md"]);
+    expect(getAffected(g, ["ledger.md", "settlement.md"], { depth: 1 })).toEqual([
+      "ledger.md",
+      "payments.md",
+      "settlement.md",
+    ]);
+  });
+
+  it("treats a missing depth as unlimited", () => {
+    expect(getAffected(buildGraph(docs), ["ledger.md"], {})).toHaveLength(3);
+  });
+
   it("takes the union of multiple seeds", () => {
     const g = buildGraph(docs);
     expect(getAffected(g, ["ledger.md", "reconciliation.md"])).toEqual([

@@ -34,6 +34,7 @@ okph affected docs/ledger.md --graph
 okph affected --git HEAD~1         # changed markdown since HEAD~1 + their dependents
 okph affected --git main --graph
 okph affected --git main --graph --collapse 'systems/mobile/modules'  # fold a big directory into one node
+okph affected --git main --graph --depth 2  # only documents within 2 links of a change
 okph affected --git main --root docs  # only look at docs/, ignore the rest of the repo
 okph affected --git main --root docs --md  # same, as a markdown link list
 okph affected --git main --root docs --exclude '**/{index,log}.md'  # skip files entirely
@@ -80,6 +81,7 @@ Files outside `<dir>` are not scanned and never appear in the output. You still 
 `--graph` fails over 500 nodes or edges (GitHub won't render more). Lists and `--md` have no limit. To shrink the diagram:
 
 - `--collapse <dir-glob>` draws each matching directory as one dashed node (`dir/ (N docs)`) instead of every file in it. Changed or queried files stay visible (even inside a collapsed directory). Display only: nothing is hidden from the list output. Globs are relative to `--root`; `m/` and `m/**` both mean the directory `m`, and a glob that matches nothing prints a note on stderr. Globs can't use brace ranges, extglobs or more than two single-star (`*`) wildcards (`**` path segments are free).
+- `--depth <n>` (`affected --graph` only) keeps documents within `n` links of the changed or queried files and prints how many were left out on stderr. Lists are never limited.
 - `--exclude <glob>` drops files from the graph entirely, so `affected` stops traversing through them: dependents reachable only via an excluded file disappear from the result. Use it for noise like `index.md`, not for real content.
 
 ```bash

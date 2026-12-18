@@ -37,6 +37,11 @@ export interface TraversalOptions {
    * Defaults to `false`: listing or logging a document is not relying on it.
    */
   readonly includeNav?: boolean;
+  /**
+   * `getAffected` only: stop this many hops from the nearest seed (1 = the
+   * seeds plus their direct dependents). Defaults to unlimited.
+   */
+  readonly depth?: number;
 }
 
 /** Edges eligible for a dependent-side walk. */
@@ -175,6 +180,8 @@ export function subgraph(
  * via a visited set. Unknown seeds are ignored; an all-unknown seed list
  * yields [].
  *
+ * `options.depth` limits the walk to that many hops from the nearest seed.
+ *
  * Reachable ≠ definitely affected — callers should phrase output as
  * "potentially affected".
  */
@@ -190,17 +197,21 @@ export function getAffected(
     else incoming.set(e.to, [e.from]);
   }
 
+  const maxDepth = own(options, "depth") ?? Infinity;
   const known = new Set(graph.nodes.map((n) => n.path));
   const affected = new Set<string>();
-  const queue = files.filter((f) => known.has(f));
+  let level = files.filter((f) => known.has(f));
 
-  for (let i = 0; i < queue.length; i++) {
-    const cur = queue[i]!;
-    if (affected.has(cur)) continue;
-    affected.add(cur);
-    for (const from of incoming.get(cur) ?? []) {
-      if (!affected.has(from)) queue.push(from);
+  for (let hops = 0; level.length > 0 && hops <= maxDepth; hops++) {
+    const next: string[] = [];
+    for (const cur of level) {
+      if (affected.has(cur)) continue;
+      affected.add(cur);
+      for (const from of incoming.get(cur) ?? []) {
+        if (!affected.has(from)) next.push(from);
+      }
     }
+    level = next;
   }
 
   return [...affected].sort((a, b) => a.localeCompare(b));

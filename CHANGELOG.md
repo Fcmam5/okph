@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-18
+
+### Added
+
+- `affected --depth <n>` (with `--graph`) — draw only documents within `n` links of the changed or queried files (`1` = direct dependents). A stderr note says how many affected documents were left out. Lists and `--md` are never limited, so review coverage stays complete.
+
 ## [0.10.0] - 2026-12-18
 
 ### Added

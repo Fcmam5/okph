@@ -110,9 +110,18 @@ function emitAffected(
   renderOpts: RenderOptions,
   display: (rel: string) => string,
   md: boolean,
-  collapse: string[]
+  collapse: string[],
+  omitted = 0,
+  depth = 0
 ): number {
-  if (useGraph) return emitGraph(inducedSubgraph(graph, affected), renderOpts, collapse);
+  if (useGraph) {
+    if (omitted > 0) {
+      process.stderr.write(
+        `Note: ${omitted} more affected ${omitted === 1 ? "doc" : "docs"} beyond depth ${depth} (drop --graph for the full list).\n`
+      );
+    }
+    return emitGraph(inducedSubgraph(graph, affected), renderOpts, collapse);
+  }
   process.stderr.write("Potentially affected documents:\n");
   const lines = md
     ? mdLines(graph, affected, display, renderOpts.baseUrl)
@@ -127,8 +136,8 @@ Usage:
   okph graph <path> [--base-url <url>] [--allow-large]
   okph deps <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph dependents <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
-  okph affected <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
-  okph affected --git <base> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
+  okph affected <file> [--root <dir>] [--graph [--depth <n>] [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
+  okph affected --git <base> [--root <dir>] [--graph [--depth <n>] [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph validate [path] [--git <base>] [--strict] [--ignore <kind>...]
   okph readme <file.md> [--root <dir>] [--base-url <url>] [--allow-large] [--write | --check]
 
@@ -151,6 +160,10 @@ Options:
                     root-relative directory paths, e.g. 'systems/mobile/modules'.
                     The queried or changed files stay visible; lists and --md
                     are unaffected.
+  --depth <n>       affected --graph: draw only documents within <n> links of
+                    the changed or queried files (1 = direct dependents). A
+                    stderr note says how many were left out; lists and --md
+                    always name every affected file.
   --include-nav     Count index.md/log.md links as dependencies in dependents
                     and affected. Off by default (OKF §3.1); deps always
                     lists every link.
@@ -192,6 +205,7 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
       md: { type: "boolean" },
       exclude: { type: "string", multiple: true },
       collapse: { type: "string", multiple: true },
+      depth: { type: "string" },
       ignore: { type: "string", multiple: true },
       root: { type: "string" },
       strict: { type: "boolean" },
@@ -243,6 +257,23 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
   if (values.collapse !== undefined && !values.graph) {
     process.stderr.write(
       `Error: --collapse needs --graph; lists and --md always name every file.\n\n${USAGE}`
+    );
+    return 1;
+  }
+  if (values.depth !== undefined && command !== "affected") {
+    process.stderr.write(
+      `Error: --depth is only supported by the affected command.\n\n${USAGE}`
+    );
+    return 1;
+  }
+  const depth = values.depth === undefined ? undefined : Number(values.depth);
+  if (depth !== undefined && !(/^\d+$/.test(values.depth!) && Number.isSafeInteger(depth) && depth >= 1)) {
+    process.stderr.write(`Error: --depth must be a whole number of 1 or more.\n\n${USAGE}`);
+    return 1;
+  }
+  if (depth !== undefined && !values.graph) {
+    process.stderr.write(
+      `Error: --depth needs --graph; lists and --md always name every affected file.\n\n${USAGE}`
     );
     return 1;
   }
@@ -319,6 +350,12 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
       ...(values["allow-large"] && { allowLarge: true }),
     };
     const walkOpts = { includeNav: values["include-nav"] === true };
+    const walk = (graph: Graph, seeds: string[]) => {
+      const all = getAffected(graph, seeds, walkOpts);
+      if (depth === undefined) return { shown: all, omitted: 0 };
+      const shown = getAffected(graph, seeds, { ...walkOpts, depth });
+      return { shown, omitted: all.length - shown.length };
+    };
     // Paths are root-relative inside the graph, but echoed back the way the
     // user types them: relative to the directory they are standing in.
     const display = (rel: string) => toPosix(path.relative(cwd, path.join(root, rel)));
@@ -338,14 +375,17 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
         );
         return 0;
       }
+      const { shown, omitted } = walk(graph, seeds);
       return emitAffected(
         graph,
-        getAffected(graph, seeds, walkOpts),
+        shown,
         values.graph === true,
         { ...renderOpts, highlight: modified, added, deleted },
         display,
         values.md === true,
-        collapse
+        collapse,
+        omitted,
+        depth
       );
     }
 
@@ -368,14 +408,17 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     }
 
     if (command === "affected") {
+      const { shown, omitted } = walk(graph, [rel]);
       return emitAffected(
         graph,
-        getAffected(graph, [rel], walkOpts),
+        shown,
         values.graph === true,
         { ...renderOpts, highlight: [rel] },
         display,
         values.md === true,
-        collapse
+        collapse,
+        omitted,
+        depth
       );
     }
 
