@@ -4,6 +4,9 @@ import { lstat, open, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { MAX_GRAPH_SIZE, exceedsGraphSize } from "../src/mermaid.js";
+import { collapseDirs } from "../src/graph.js";
+import { globProblem } from "../src/security.js";
 import { injectGraph, writeFileAtomic } from "../src/readme.js";
 import {
   MAX_DOC_BYTES,
@@ -75,6 +78,30 @@ async function seedGraph(
   return { graph, seeds };
 }
 
+/** Print a Mermaid diagram, refusing (exit 1) one too large to render unless allowLarge is set. */
+function emitGraph(input: Graph, renderOpts: RenderOptions, collapse: string[] = []): number {
+  const keep = [
+    ...(renderOpts.highlight ?? []),
+    ...(renderOpts.added ?? []),
+    ...(renderOpts.deleted ?? []),
+  ];
+  const unmatched: string[] = [];
+  const graph = collapseDirs(input, collapse, keep, unmatched);
+  for (const g of unmatched) {
+    process.stderr.write(
+      `Note: --collapse '${terminalSafe(g)}' matched no directory (globs are relative to --root, e.g. 'systems/mobile/modules').\n`
+    );
+  }
+  if (!renderOpts.allowLarge && exceedsGraphSize(graph)) {
+    process.stderr.write(
+      `Error: graph has ${graph.nodes.length} nodes and ${graph.edges.length} edges, over the ${MAX_GRAPH_SIZE} node/edge limit (GitHub will not render it). Drop the --graph flag for the full list, fold folders with --collapse <dir-glob>, drop files with --exclude <glob>, or pass --allow-large to render anyway.\n`
+    );
+    return 1;
+  }
+  process.stdout.write(renderMermaid(graph, renderOpts) + "\n");
+  return 0;
+}
+
 /** Print the affected set as a Mermaid subgraph, markdown list, or sorted path list. */
 function emitAffected(
   graph: Graph,
@@ -82,27 +109,26 @@ function emitAffected(
   useGraph: boolean,
   renderOpts: RenderOptions,
   display: (rel: string) => string,
-  md: boolean
-) {
-  if (useGraph) {
-    process.stdout.write(renderMermaid(inducedSubgraph(graph, affected), renderOpts) + "\n");
-  } else {
-    process.stderr.write("Potentially affected documents:\n");
-    const lines = md
-      ? mdLines(graph, affected, display, renderOpts.baseUrl)
-      : affected.map((p) => terminalSafe(display(p)));
-    process.stdout.write(lines.join("\n") + "\n");
-  }
+  md: boolean,
+  collapse: string[]
+): number {
+  if (useGraph) return emitGraph(inducedSubgraph(graph, affected), renderOpts, collapse);
+  process.stderr.write("Potentially affected documents:\n");
+  const lines = md
+    ? mdLines(graph, affected, display, renderOpts.baseUrl)
+    : affected.map((p) => terminalSafe(display(p)));
+  process.stdout.write(lines.join("\n") + "\n");
+  return 0;
 }
 
 const USAGE = `okph - generate a Mermaid graph of a markdown knowledge base
 
 Usage:
   okph graph <path> [--base-url <url>] [--allow-large]
-  okph deps <file> [--root <dir>] [--graph] [--md] [--exclude <glob>...]
-  okph dependents <file> [--root <dir>] [--graph] [--md] [--exclude <glob>...]
-  okph affected <file> [--root <dir>] [--graph] [--md] [--exclude <glob>...]
-  okph affected --git <base> [--root <dir>] [--graph] [--md] [--exclude <glob>...]
+  okph deps <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
+  okph dependents <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
+  okph affected <file> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
+  okph affected --git <base> [--root <dir>] [--graph [--collapse <glob>...] [--allow-large]] [--md] [--exclude <glob>...]
   okph validate [path] [--git <base>] [--strict] [--ignore <kind>...]
   okph readme <file.md> [--root <dir>] [--base-url <url>] [--allow-large] [--write | --check]
 
@@ -119,6 +145,12 @@ Options:
   --exclude <glob>  Drop matching files from the graph (repeatable, matched
                     against root-relative, /-separated paths).
                     E.g. '**/{index,log}.md'.
+  --collapse <glob> With --graph: draw each matching directory as one dashed
+                    node (\`dir/ (N docs)\`) instead of every file in it, so a
+                    big folder fits the size limit. Repeatable; matched against
+                    root-relative directory paths, e.g. 'systems/mobile/modules'.
+                    The queried or changed files stay visible; lists and --md
+                    are unaffected.
   --include-nav     Count index.md/log.md links as dependencies in dependents
                     and affected. Off by default (OKF §3.1); deps always
                     lists every link.
@@ -159,6 +191,7 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
       "include-nav": { type: "boolean" },
       md: { type: "boolean" },
       exclude: { type: "string", multiple: true },
+      collapse: { type: "string", multiple: true },
       ignore: { type: "string", multiple: true },
       root: { type: "string" },
       strict: { type: "boolean" },
@@ -201,11 +234,34 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     return 1;
   }
   const exclude = values.exclude ?? [];
-  // Glob compilation can blow up exponentially on pathological patterns
-  // (e.g. long runs of braces); paths can't exceed 255 bytes anyway.
-  if (exclude.some((g) => g.length > 256)) {
-    process.stderr.write(`Error: --exclude glob exceeds 256 characters.\n\n${USAGE}`);
+  if (values.collapse !== undefined && !isDocCommand) {
+    process.stderr.write(
+      `Error: --collapse is only supported by the deps, dependents, and affected commands.\n\n${USAGE}`
+    );
     return 1;
+  }
+  if (values.collapse !== undefined && !values.graph) {
+    process.stderr.write(
+      `Error: --collapse needs --graph; lists and --md always name every file.\n\n${USAGE}`
+    );
+    return 1;
+  }
+  if (values["allow-large"] && isDocCommand && !values.graph) {
+    process.stderr.write(
+      `Error: --allow-large needs --graph on the deps, dependents, and affected commands.\n\n${USAGE}`
+    );
+    return 1;
+  }
+  const collapse = values.collapse ?? [];
+  // Glob matching backtracks and can hang on pathological patterns.
+  for (const [flag, globs] of [["--exclude", exclude], ["--collapse", collapse]] as const) {
+    for (const g of globs) {
+      const problem = globProblem(g);
+      if (problem) {
+        process.stderr.write(`Error: ${flag} glob ${problem}.\n\n${USAGE}`);
+        return 1;
+      }
+    }
   }
   const ignore = values.ignore ?? [];
   if (ignore.length > 0 && command !== "validate") {
@@ -258,7 +314,10 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
       }
     }
     const baseUrl = values["base-url"];
-    const renderOpts = baseUrl ? { baseUrl } : {};
+    const renderOpts: RenderOptions = {
+      ...(baseUrl && { baseUrl }),
+      ...(values["allow-large"] && { allowLarge: true }),
+    };
     const walkOpts = { includeNav: values["include-nav"] === true };
     // Paths are root-relative inside the graph, but echoed back the way the
     // user types them: relative to the directory they are standing in.
@@ -279,15 +338,15 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
         );
         return 0;
       }
-      emitAffected(
+      return emitAffected(
         graph,
         getAffected(graph, seeds, walkOpts),
         values.graph === true,
         { ...renderOpts, highlight: modified, added, deleted },
         display,
-        values.md === true
+        values.md === true,
+        collapse
       );
-      return 0;
     }
 
     if (!target) {
@@ -309,25 +368,23 @@ export async function run(argv: string[], cwd: string = process.cwd()): Promise<
     }
 
     if (command === "affected") {
-      emitAffected(
+      return emitAffected(
         graph,
         getAffected(graph, [rel], walkOpts),
         values.graph === true,
         { ...renderOpts, highlight: [rel] },
         display,
-        values.md === true
+        values.md === true,
+        collapse
       );
-      return 0;
     }
 
     if (values.graph) {
-      process.stdout.write(
-        renderMermaid(
-          subgraph(graph, rel, command === "deps" ? "deps" : "dependents", walkOpts),
-          { ...renderOpts, highlight: [rel] }
-        ) + "\n"
+      return emitGraph(
+        subgraph(graph, rel, command === "deps" ? "deps" : "dependents", walkOpts),
+        { ...renderOpts, highlight: [rel] },
+        collapse
       );
-      return 0;
     }
     const result =
       command === "deps" ? getDependencies(graph, rel) : getDependents(graph, rel, walkOpts);

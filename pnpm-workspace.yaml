@@ -2,3 +2,5 @@ allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
   - source-map-js@1.2.2
+overrides:
+  vite: ^8.2.5

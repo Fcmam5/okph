@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { safeHref, escapeLabel, terminalSafe } from "../../src/security.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { safeHref, escapeLabel, terminalSafe, globProblem } from "../../src/security.js";
+import { loadGraph } from "../../src/index.js";
 
 describe("safeHref", () => {
   it("allows relative paths when no base url", () => {
@@ -135,5 +139,48 @@ describe("safeHref remaining branches", () => {
     expect(safeHref("%2e%2e/x.md", "https://example.com/docs")).toBe(
       "https://example.com/docs/%252e%252e/x.md"
     );
+  });
+});
+
+describe("globProblem", () => {
+  it("accepts ordinary and modestly braced globs", () => {
+    for (const g of ["a.md", "**/{index,log}.md", "systems/mobile/modules", "{a,b}/{c,d}", "m/**", "**/deep", "**/mod*"]) {
+      expect(globProblem(g)).toBeNull();
+    }
+  });
+
+  it("rejects over-long globs", () => {
+    expect(globProblem("x".repeat(257))).toBe("exceeds 256 characters");
+  });
+
+  it("rejects numeric brace ranges and brace explosions that would hang matching", () => {
+    expect(globProblem("{1..9999999}")).toContain("range");
+    expect(globProblem("{a,b}".repeat(16))).toContain("braces");
+    expect(globProblem("*(a|aa)b")).toContain("extglob");
+    expect(globProblem("*a*a*a*b")).toContain("single-star");
+    expect(globProblem("**a**a**a**a**a**a**a**b")).toContain("single-star");
+    expect(globProblem("{" + "a,".repeat(40) + "b}")).toContain("braces");
+  });
+});
+
+describe("loadGraph exclude globs", () => {
+  it("refuses a glob that would hang matching instead of running it", async () => {
+    await expect(loadGraph(".", { exclude: ["*a*a*a*a*b"] })).rejects.toThrow(/Invalid exclude glob/);
+  });
+});
+
+describe("loadGraph exclude snapshot", () => {
+  it("applies the exclude list as it was when the call started", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "okph-snap-"));
+    try {
+      await writeFile(path.join(dir, "a.md"), "# A\n");
+      await writeFile(path.join(dir, "b.md"), "# B\n");
+      const exclude = ["a.md"];
+      const pending = loadGraph(dir, { exclude });
+      exclude.push("b.md", "*a*a*a*a*b");
+      expect((await pending).nodes.map((n) => n.path)).toEqual(["b.md"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

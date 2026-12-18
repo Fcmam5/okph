@@ -65,6 +65,9 @@ describe("flag guards", () => {
     [["graph", ".", "--include-nav"], "--include-nav is only supported"],
     [["validate", ".", "--md"], "--md is only supported"],
     [["validate", ".", "--exclude", "x"], "--exclude is only supported"],
+    [["validate", ".", "--collapse", "x"], "--collapse is only supported"],
+    [["deps", "a.md", "--collapse", "x"], "--collapse needs --graph"],
+    [["deps", "a.md", "--graph", "--collapse", "x".repeat(257)], "--collapse glob exceeds 256"],
     [["readme", "a.md", "--include-nav"], "--include-nav is only supported"],
     [["graph", ".", "--write"], "--write is only supported by the readme command"],
     [["validate", ".", "--check"], "--check is only supported by the readme command"],
@@ -76,6 +79,23 @@ describe("flag guards", () => {
       expect(stderr).toContain(message);
     });
   }
+
+  it("rejects globs that would hang matching, for both flags", async () => {
+    for (const flag of ["--exclude", "--collapse"]) {
+      for (const glob of ["{1..9999999}", "{a,b}".repeat(16)]) {
+        const argv = ["deps", "a.md", ...(flag === "--collapse" ? ["--graph"] : []), flag, glob];
+        const { code, stderr } = await capture(argv, dir);
+        expect(code).toBe(1);
+        expect(stderr).toContain(`${flag} glob`);
+      }
+    }
+  });
+
+  it("rejects --allow-large on a doc command without --graph", async () => {
+    const { code, stderr } = await capture(["deps", "a.md", "--allow-large"], dir);
+    expect(code).toBe(1);
+    expect(stderr).toContain("--allow-large needs --graph");
+  });
 
   it("rejects an over-long --exclude glob", async () => {
     const { code, stderr } = await capture(["deps", "a.md", "--exclude", "x".repeat(257)], dir);
@@ -179,6 +199,69 @@ describe("graph command", () => {
       dir
     );
     expect(based.stdout).toContain('"https://example.com/docs/a.md"');
+  });
+});
+
+describe("doc command --graph size limit", () => {
+  let hub: string;
+  let big: string;
+  beforeAll(async () => {
+    big = await mkdtemp(path.join(tmpdir(), "okph-usage-big-"));
+    hub = path.join(big, "hub");
+    await mkdir(hub);
+    await writeFile(path.join(hub, "hub.md"), "# Hub\n");
+    for (let i = 0; i < 501; i++) {
+      await writeFile(path.join(hub, `p${i}.md`), `# P${i}\n\n[hub](hub.md)\n`);
+    }
+  });
+
+  it("refuses an oversized --graph with an actionable error", async () => {
+    for (const command of ["affected", "dependents"]) {
+      const { code, stdout, stderr } = await capture([command, "hub.md", "--graph"], hub);
+      expect(code).toBe(1);
+      expect(stdout).toBe("");
+      expect(stderr).toContain("502 nodes and 501 edges");
+      expect(stderr).toContain("--allow-large");
+    }
+  });
+
+  afterAll(async () => {
+    await rm(big, { recursive: true, force: true });
+  });
+
+  it("--collapse folds a directory into one cluster, keeping the seed, and fits the limit", async () => {
+    await writeFile(path.join(big, "gloss.md"), "# Gloss\n");
+    await mkdir(path.join(big, "mod"), { recursive: true });
+    for (const n of ["x", "y"]) {
+      await writeFile(path.join(big, "mod", `${n}.md`), "# M\n\n[g](../gloss.md)\n");
+    }
+    const { code, stdout } = await capture(
+      ["affected", "gloss.md", "--graph", "--collapse", "mod"],
+      big
+    );
+    expect(code).toBe(0);
+    expect(stdout).toContain('(["mod/ (2 docs)"])');
+    expect(stdout).toContain('["Gloss"]');
+    expect(stdout).not.toContain("mod/x.md");
+
+    const fits = await capture(
+      ["affected", "hub/hub.md", "--graph", "--collapse", "hub"],
+      big
+    );
+    expect(fits.code).toBe(0);
+    expect(fits.stdout).toContain('(["hub/ (501 docs)"])');
+    const nope = await capture(["affected", "hub/hub.md", "--graph", "--collapse", "zzz"], big);
+    expect(nope.code).toBe(1);
+    expect(nope.stderr).toContain("--collapse 'zzz' matched no directory");
+  });
+
+  it("renders anyway with --allow-large, and lists are never limited", async () => {
+    const forced = await capture(["affected", "hub.md", "--graph", "--allow-large"], hub);
+    expect(forced.code).toBe(0);
+    expect(forced.stdout.startsWith("graph TD")).toBe(true);
+    const list = await capture(["affected", "hub.md"], hub);
+    expect(list.code).toBe(0);
+    expect(list.stdout.trim().split("\n")).toHaveLength(502);
   });
 });
 
