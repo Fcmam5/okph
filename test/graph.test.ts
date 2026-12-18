@@ -178,6 +178,15 @@ describe("collapseDirs", () => {
     ]);
   });
 
+  it("normalizes trailing slashes, including long runs, in linear time", () => {
+    const paths = (globs: string[]) => collapseDirs(g, globs).nodes.map((n) => n.path);
+    expect(paths(["m///"])).toContain("m/");
+    expect(paths(["m/**/"])).toContain("m/");
+    const t = Date.now();
+    expect(paths(["/".repeat(200) + "x"])).toEqual(g.nodes.map((n) => n.path));
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
   it("treats a trailing /** like the directory itself", () => {
     expect(collapseDirs(g, ["m/**"]).nodes.map((n) => n.path)).toEqual(["glossary.md", "m/", "p/x.md"]);
   });

@@ -255,7 +255,7 @@ export function collapseDirs(
     const problem = globProblem(d);
     if (problem) throw new Error(`Invalid collapse glob: ${problem}.`);
   }
-  const globs = dirs.map((d) => d.replace(/\/+$/, "").replace(/\/\*\*$/, ""));
+  const globs = dirs.map(dirGlob);
   const hit = new Set<number>();
   const memo = new Map<string, boolean>();
   const matches = (dir: string) => {
@@ -321,6 +321,14 @@ export function collapseDirs(
     )
     .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to));
   return { nodes, edges };
+}
+
+/** A directory glob without trailing slashes or a trailing `/**`; a loop, not a regex, to stay linear. */
+function dirGlob(glob: string): string {
+  let end = glob.length;
+  while (end > 0 && glob[end - 1] === "/") end--;
+  const trimmed = glob.slice(0, end);
+  return trimmed.endsWith("/**") ? trimmed.slice(0, -3) : trimmed;
 }
 
 /** Deterministic, collision-resistant, Mermaid-safe node id from a path. */
